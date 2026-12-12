@@ -1776,7 +1776,7 @@ function render({ model, el }) {
             <input type="file" id="p-ct-dir" webkitdirectory directory multiple style="display:none;"/>
           </div>
         </div>
-        ${(patient.normEngine === "synthmorph_custom" || patient.coregEngine === "synthmorph_custom") ? `
+        ${patient.normEngine === "synthmorph_custom" ? `
         <div class="fdbs-file-box">
           <label><b>Custom SynthMorph FP16</b> (.onnx): ${patient.onnxModelName ? `<span style="color:#4ade80;">${patient.onnxModelName}</span>` : "<i>select .onnx file</i>"}</label>
           <input type="file" id="p-onnx-file" accept=".onnx"/>
@@ -2002,17 +2002,11 @@ function render({ model, el }) {
       const coregEngSel = createGlassySelect({
         options: [
           { value: "rigid_6dof", label: "6-DOF Rigid NMI (Recommended)" },
-          { value: "affine12", label: "12-DOF Infratentorial Affine" },
-          { value: "synthmorph_builtin", label: "Built-in SynthMorph FP16 (WebGPU)" },
-          { value: "fireants", label: "FireANTs (WebGPU Adam)" },
-          { value: "ants_syn", label: "ANTs SyN (Diffeomorphic)" },
-          { value: "elastix", label: "Elastix (B-Spline ASGD)" },
-          { value: "cerebnet", label: "CerebNet (FastSurfer)" },
-          { value: "unigradicon", label: "uniGradICON (Cerebellar Masked)" },
-          { value: "acapulco", label: "ACAPULCO (Lobule-Constrained)" },
-          { value: "synthmorph_custom", label: "Custom Local .onnx Model" },
+          { value: "ants_syn", label: "ANTs SyN (Rigid + Diffeomorphic)" },
+          { value: "fireants", label: "FireANTs (Rigid + WebGPU Adam)" },
+          { value: "elastix", label: "Elastix (Rigid + B-Spline ASGD)" },
         ],
-        value: patient.coregEngine || "rigid_6dof",
+        value: ["rigid_6dof", "ants_syn", "fireants", "elastix"].includes(patient.coregEngine) ? patient.coregEngine : "rigid_6dof",
         width: "100%",
         onChange: (val) => {
           patient.coregEngine = val;

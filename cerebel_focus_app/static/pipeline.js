@@ -2405,30 +2405,19 @@ export function estimateOrientationFromXray(lead, apOffset, latOffset) {
 }
 
 // ---- Stage 7: Two-Stage Multi-Engine Benchmark (Co-Registration + Normalization) ----
-export async function benchmarkCoregistrationEngines(ctVol, mriVol, brainShiftPass = true, modality = "ct", onProgress = () => {}, options = {}) {
+export async function benchmarkCoregistrationEngines(ctVol, mriVol, brainShiftPass = true, modality = "ct", onProgress = () => {}) {
   const engines = [
     { id: "rigid_6dof", label: "6-DOF Rigid NMI" },
-    { id: "affine12", label: "12-DOF Affine" },
     { id: "ants_syn", label: "ANTs SyN" },
     { id: "fireants", label: "FireANTs" },
     { id: "elastix", label: "Elastix B-Spline" },
-    { id: "cerebnet", label: "CerebNet" },
-    { id: "unigradicon", label: "uniGradICON (Masked)" },
-    { id: "acapulco", label: "ACAPULCO" },
   ];
-  if (options.synthMorphBuffer) {
-    engines.push({ id: "synthmorph_builtin", label: "SynthMorph v3 FP16" });
-  }
   const results = [];
   for (let i = 0; i < engines.length; i++) {
     const eng = engines[i];
     onProgress(`Comparing Co-Reg (${i + 1}/${engines.length}): ${eng.label}...`);
     await new Promise((r) => setTimeout(r, 15));
-    const res = await coregisterCTtoMRI(ctVol, mriVol, brainShiftPass, () => {}, modality, {
-      method: eng.id,
-      gridN: 36,
-      synthMorphBuffer: eng.id === "synthmorph_builtin" ? options.synthMorphBuffer : null,
-    });
+    const res = await coregisterCTtoMRI(ctVol, mriVol, brainShiftPass, () => {}, modality, { method: eng.id, gridN: 36 });
     results.push({
       id: eng.id,
       label: eng.label,
