@@ -19,6 +19,7 @@ import {
   reconstructLeadsFromPostopMRI,
   resampleToSubcortexGrid,
 } from "./pipeline.js";
+import { createQCInspector } from "./qc_inspector.js";
 
 const LEAD_MODELS = {
   "Boston Vercise Cartesia (1-3-3-1)": { radius: 0.65, contactLen: 1.5, spacing: 2.0, tipOffset: 0.75, levels: ["ring", "seg", "seg", "ring"] },
@@ -345,6 +346,7 @@ function render({ model, el }) {
       <div class="fdbs-toolbar">
         <div id="fdbs-preset-host"></div>
         <button class="fdbs-btn" id="fdbs-toggle-2d" title="Toggle 2D Tri-Planar 7T Ex Vivo MRI">7T Slices</button>
+        <button class="fdbs-btn fdbs-btn-qc" id="fdbs-open-qc" title="Open Interactive Co-Registration &amp; Normalization Deviation QC Studio">QC Studio</button>
         <button class="fdbs-btn active" id="fdbs-toggle-fx" title="Toggle Dynamic Neural Signal Effects">Signal FX</button>
         <div class="fdbs-export-wrap" id="fdbs-export-wrap">
           <button class="fdbs-btn" id="fdbs-export-trigger" title="Export Atlas SVG, CSV, PDF, JSON, or ZIP">Export ▾</button>
@@ -1833,6 +1835,10 @@ function render({ model, el }) {
         <div class="fdbs-row" style="gap:6px;">
           <button class="fdbs-btn" id="p-compare-all" style="flex:1;" ${patient.busy || !patient.mriVol ? "disabled" : ""} title="Benchmark all normalization engines on the loaded MRI (Cerebellar NMI, Cerebellar NCC, Warp &amp; Speed)">Compare All Engines</button>
         </div>
+        <div class="fdbs-row" style="gap:6px;">
+          <button class="fdbs-btn fdbs-btn-qc" id="p-qc-coreg" style="flex:1;" title="Interactive Split-Wipe, Checkerboard, Edge-Contour &amp; Caliper Co-Registration QC (Post-op CT/MRI vs Pre-op MRI)">Co-Reg QC (CT ↔ MRI)</button>
+          <button class="fdbs-btn fdbs-btn-qc" id="p-qc-norm" style="flex:1;" title="Interactive Normalization QC (Warped Native MRI/CT vs MNI 7T Template, Live 3D Atlas Contours &amp; Warp Heatmap)">Norm QC (7T &amp; Atlases)</button>
+        </div>
         ${patient.busy ? `<div class="fdbs-busy-banner" id="p-busy-banner"><span class="fdbs-spinner"></span><span id="p-busy-text">${patient.statusLog}</span></div>` : ""}
         <div class="fdbs-log" id="p-log" ${patient.busy ? `style="display:none;"` : ""}>${patient.statusLog}</div>
         ${(patient.compareCoregResults?.length || patient.compareResults?.length) ? `
@@ -2185,6 +2191,9 @@ function render({ model, el }) {
         const crit = patient.postopModality === "ct" ? `>${patient.huThreshold} HU` : `void<${patient.mriVoidCutoff.toFixed(2)}`;
         setLog(`${patient.postopModality.toUpperCase()} Auto-Fit (${crit}): Left=${L ? `(${L.tip.join(", ")})` : "none"}, Right=${R ? `(${R.tip.join(", ")})` : "none"}`);
       });
+
+      runCard.querySelector("#p-qc-coreg")?.addEventListener("click", () => qcInspector.open("coreg"));
+      runCard.querySelector("#p-qc-norm")?.addEventListener("click", () => qcInspector.open("norm"));
 
       runCard.querySelector("#p-compare-all").addEventListener("click", async () => {
         if (!patient.mriVol || !mniRefVol) return;
@@ -4065,7 +4074,7 @@ function render({ model, el }) {
     }
   }
 
-  // ---- Interactive 3D Raycasting: Click Contacts, Drag Lead Shaft, Anime Jelly ROI Drag, Click Artifact Cloud ----
+  // ---- Interactive 3D Raycasting: Click Contacts, Drag Lead Shaft, Click Artifact Cloud ----
   const raycaster = new THREE.Raycaster();
   raycaster.params.Points.threshold = 2.6;
   const mouse = new THREE.Vector2();
@@ -4075,54 +4084,6 @@ function render({ model, el }) {
   let draggingLeadIdx = -1;
   let draggingHandleKind = ""; // "handle-tip" | "handle-entry" | "lead-shaft"
   let pointerDownXY = [0, 0];
-
-  // Anime Jelly-Physics ROI Drag & Bounce Spring State
-  let jellyDragMesh = null;
-  const jellyDragAnchor = new THREE.Vector3();
-  const jellyDragCentroid = new THREE.Vector3();
-  const jellyAnims = new Map(); // mesh -> { disp: Vec3, vel: Vec3, centroid: Vec3 }
-
-  function setMeshJellyTransform(mesh, disp, centroid) {
-    const mag = disp.length();
-    // Soft volume-preserving anime squash-and-stretch along pull direction
-    const stretch = Math.min(0.28, mag * 0.032);
-    const invSqrt = 1 / Math.sqrt(1 + stretch);
-    const ax = mag > 1e-4 ? Math.abs(disp.x) / mag : 0.33;
-    const ay = mag > 1e-4 ? Math.abs(disp.y) / mag : 0.33;
-    const az = mag > 1e-4 ? Math.abs(disp.z) / mag : 0.33;
-    const sx = invSqrt + (1 + stretch - invSqrt) * ax;
-    const sy = invSqrt + (1 + stretch - invSqrt) * ay;
-    const sz = invSqrt + (1 + stretch - invSqrt) * az;
-    mesh.scale.set(sx, sy, sz);
-    // Keep scaling pivoted cleanly around the ROI's own anatomical centroid + elastic displacement!
-    mesh.position.set(
-      disp.x + centroid.x * (1 - sx),
-      disp.y + centroid.y * (1 - sy),
-      disp.z + centroid.z * (1 - sz)
-    );
-  }
-
-  function stepJellyPhysics(dtSec) {
-    if (jellyAnims.size === 0) return;
-    const k = 340.0; // lively anime spring stiffness
-    const c = 10.5;  // underdamped jelly bounce
-    const subDt = Math.min(0.025, dtSec);
-    for (const [mesh, st] of jellyAnims.entries()) {
-      if (mesh === jellyDragMesh) continue;
-      st.vel.x += (-k * st.disp.x - c * st.vel.x) * subDt;
-      st.vel.y += (-k * st.disp.y - c * st.vel.y) * subDt;
-      st.vel.z += (-k * st.disp.z - c * st.vel.z) * subDt;
-      st.disp.x += st.vel.x * subDt;
-      st.disp.y += st.vel.y * subDt;
-      st.disp.z += st.vel.z * subDt;
-      setMeshJellyTransform(mesh, st.disp, st.centroid);
-      if (st.disp.lengthSq() < 1e-5 && st.vel.lengthSq() < 1e-4) {
-        mesh.position.set(0, 0, 0);
-        mesh.scale.set(1, 1, 1);
-        jellyAnims.delete(mesh);
-      }
-    }
-  }
 
   function updateMouse(e) {
     const rect = renderer.domElement.getBoundingClientRect();
@@ -4171,52 +4132,11 @@ function render({ model, el }) {
         return;
       }
     }
-
-    // 3. Left-button drag on any visible Atlas ROI -> Anime Jelly elastic pull & bounce!
-    if (e.button === 0 && !annotateMode && !e.altKey) {
-      const visMeshes = meshList.filter((m) => m.visible);
-      const roiHits = raycaster.intersectObjects(visMeshes, false);
-      if (roiHits.length > 0) {
-        const hitMesh = roiHits[0].object;
-        const s = hitMesh.userData?.struct;
-        jellyDragMesh = hitMesh;
-        jellyDragAnchor.copy(roiHits[0].point);
-        if (s && Array.isArray(s.centroid)) jellyDragCentroid.set(s.centroid[0], s.centroid[1], s.centroid[2]);
-        else jellyDragCentroid.copy(roiHits[0].point);
-        controls.enabled = false;
-        const camDir = new THREE.Vector3();
-        camera.getWorldDirection(camDir);
-        dragPlane.setFromNormalAndCoplanarPoint(camDir, roiHits[0].point);
-        jellyAnims.set(hitMesh, {
-          disp: new THREE.Vector3(),
-          vel: new THREE.Vector3(),
-          centroid: jellyDragCentroid.clone(),
-        });
-        renderer.domElement.style.cursor = "grabbing";
-      }
-    }
   });
 
   renderer.domElement.addEventListener("pointermove", (e) => {
     const rect = updateMouse(e);
     raycaster.setFromCamera(mouse, camera);
-
-    if (jellyDragMesh) {
-      if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
-        const raw = dragIntersect.clone().sub(jellyDragAnchor);
-        // Elastic rubber-band falloff so ROI stretches smoothly like jelly (capped at 7.5 mm)
-        const len = raw.length();
-        const elasticLen = 7.5 * Math.tanh((len * 0.55) / 7.5);
-        const disp = len > 1e-4 ? raw.multiplyScalar(elasticLen / len) : new THREE.Vector3();
-        const st = jellyAnims.get(jellyDragMesh);
-        if (st) {
-          st.disp.copy(disp);
-          st.vel.set(0, 0, 0);
-          setMeshJellyTransform(jellyDragMesh, st.disp, st.centroid);
-        }
-      }
-      return;
-    }
 
     if (draggingLeadIdx >= 0) {
       if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
@@ -4326,20 +4246,6 @@ function render({ model, el }) {
 
   renderer.domElement.addEventListener("pointerup", (e) => {
     const moved = Math.hypot(e.clientX - pointerDownXY[0], e.clientY - pointerDownXY[1]);
-    if (jellyDragMesh) {
-      const st = jellyAnims.get(jellyDragMesh);
-      if (st && moved >= 5) {
-        st.vel.copy(st.disp).multiplyScalar(-4.5);
-      } else if (st) {
-        jellyDragMesh.position.set(0, 0, 0);
-        jellyDragMesh.scale.set(1, 1, 1);
-        jellyAnims.delete(jellyDragMesh);
-      }
-      jellyDragMesh = null;
-      controls.enabled = true;
-      renderer.domElement.style.cursor = "default";
-      if (moved >= 5) return;
-    }
     if (draggingLeadIdx >= 0) {
       draggingLeadIdx = -1;
       draggingHandleKind = "";
@@ -4582,6 +4488,15 @@ function render({ model, el }) {
     updateAll(true);
     renderSidebar();
   }
+
+  const qcInspector = createQCInspector({
+    root,
+    getState: () => ({ mriMeta, mriU8, patient, structEntries, leads, slicePos }),
+  });
+
+  root.querySelector("#fdbs-open-qc")?.addEventListener("click", () => {
+    qcInspector.open("coreg");
+  });
 
   root.querySelector("#fdbs-toggle-2d").addEventListener("click", (e) => {
     showSlices2D = !showSlices2D;
@@ -5002,9 +4917,6 @@ function render({ model, el }) {
     orientState.markerDistOverride = { left: null, right: null };
     orientState.status = "Cleared. Load a Post-op CT (or Demo: Post-op CT) for orientation detection.";
 
-    for (const [m] of jellyAnims.entries()) { m.position.set(0, 0, 0); m.scale.set(1, 1, 1); }
-    jellyAnims.clear();
-
     showSlices2D = false;
     root.querySelector("#fdbs-toggle-2d").classList.remove("active");
     root.querySelector("#fdbs-slices-strip").classList.add("hidden");
@@ -5109,7 +5021,6 @@ function render({ model, el }) {
       applyCameraCentering(curDrawerOffsetPx);
     }
 
-    stepJellyPhysics(dtSec);
     controls.update();
     updatePulseFX(dtSec);
     updateAnnotationsScreen();
