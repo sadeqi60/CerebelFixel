@@ -4463,7 +4463,7 @@ function render({ model, el }) {
   let hudCloseTimer = null;
 
   drawerWrap.addEventListener("pointerdown", (e) => e.stopPropagation());
-  hudDock.addEventListener("pointerdown", (e) => e.stopPropagation());
+  if (hudDock) hudDock.addEventListener("pointerdown", (e) => e.stopPropagation());
 
   drawerWrap.addEventListener("mouseenter", () => {
     clearTimeout(drawerCloseTimer);
