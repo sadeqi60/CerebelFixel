@@ -977,22 +977,49 @@ export async function coregisterCTtoMRI(ctVol, mriVol, brainShiftPass = true, on
     await initRustWasm();
     const methodLabelMap = {
       rigid_6dof: "6-DOF Rigid NMI",
+      affine12: "12-DOF Infratentorial Affine",
       ants_syn: "ANTs SyN (Symmetric Diffeomorphic)",
       fireants: "FireANTs (Riemannian Adam)",
       elastix: "Elastix (Cubic B-Spline + ASGD)",
       cerebnet: "CerebNet (FastSurfer Sub-Seg)",
       unigradicon: "uniGradICON (Cerebellar Masked)",
       acapulco: "ACAPULCO (Lobule-Constrained)",
+      synthmorph_builtin: "SynthMorph v3 FP16 (WebGPU)",
+      synthmorph_custom: "Custom SynthMorph FP16 (ONNX)",
     };
     onProgress(`Co-registering ${label} → Pre-op MRI via ${methodLabelMap[method] || method}...`);
     await new Promise((r) => setTimeout(r, 10));
 
-    const r = await runCoregisterRust(ctVol, mriVol, brainShiftPass, isCT, method, options.gridN || 40);
+    const isSynth = method === "synthmorph_builtin" || method === "synthmorph_custom";
+    const wasmMethod = isSynth ? "rigid_6dof" : method;
+    const r = method === "affine12"
+      ? await (async () => {
+          const nr = await runNormalizeRust(ctVol, mriVol, "affine12", options.gridN || 40);
+          return {
+            mriToCtMat: nr.mniToNativeMriMat,
+            warpField: null,
+            nmiBefore: nr.nmiBefore,
+            nmiAfter: nr.nmiAfter,
+            metricBefore: nr.metricBefore,
+            metricAfter: nr.metricAfter,
+            meanSubcortexDispMm: 0,
+          };
+        })()
+      : await runCoregisterRust(ctVol, mriVol, brainShiftPass, isCT, wasmMethod, options.gridN || 40);
     let warpField = r.warpField || null;
     let engine = methodLabelMap[method] || "6-DOF Rigid NMI";
 
-    // Optional WebGPU WGSL acceleration pass for FireANTs when GPU compute is available
-    if (method === "fireants" && await initWebGPUCompute()) {
+    if (isSynth && options.synthMorphBuffer) {
+      try {
+        const sm = await runSynthMorphWarp(ctVol, mriVol, r.mriToCtMat, options.synthMorphBuffer, onProgress);
+        if (sm && sm.warpField) {
+          warpField = sm.warpField;
+          engine = `${methodLabelMap[method]} (${sm.gridSize}³, Δ̄=${sm.meanSubcortexDispMm}mm)`;
+        }
+      } catch (smErr) {
+        console.warn("SynthMorph co-registration warp fallback to 6-DOF Rigid:", smErr);
+      }
+    } else if (method === "fireants" && await initWebGPUCompute()) {
       const cMri = estimateCentroid(mriVol);
       const N = options.gridN || 40;
       const { fixArr, movArr } = sampleRoiPairJS(mriVol, ctVol, r.mriToCtMat, N, cMri, 2.0, isCT);
@@ -2378,19 +2405,30 @@ export function estimateOrientationFromXray(lead, apOffset, latOffset) {
 }
 
 // ---- Stage 7: Two-Stage Multi-Engine Benchmark (Co-Registration + Normalization) ----
-export async function benchmarkCoregistrationEngines(ctVol, mriVol, brainShiftPass = true, modality = "ct", onProgress = () => {}) {
+export async function benchmarkCoregistrationEngines(ctVol, mriVol, brainShiftPass = true, modality = "ct", onProgress = () => {}, options = {}) {
   const engines = [
     { id: "rigid_6dof", label: "6-DOF Rigid NMI" },
+    { id: "affine12", label: "12-DOF Affine" },
     { id: "ants_syn", label: "ANTs SyN" },
     { id: "fireants", label: "FireANTs" },
     { id: "elastix", label: "Elastix B-Spline" },
+    { id: "cerebnet", label: "CerebNet" },
+    { id: "unigradicon", label: "uniGradICON (Masked)" },
+    { id: "acapulco", label: "ACAPULCO" },
   ];
+  if (options.synthMorphBuffer) {
+    engines.push({ id: "synthmorph_builtin", label: "SynthMorph v3 FP16" });
+  }
   const results = [];
   for (let i = 0; i < engines.length; i++) {
     const eng = engines[i];
     onProgress(`Comparing Co-Reg (${i + 1}/${engines.length}): ${eng.label}...`);
     await new Promise((r) => setTimeout(r, 15));
-    const res = await coregisterCTtoMRI(ctVol, mriVol, brainShiftPass, () => {}, modality, { method: eng.id, gridN: 36 });
+    const res = await coregisterCTtoMRI(ctVol, mriVol, brainShiftPass, () => {}, modality, {
+      method: eng.id,
+      gridN: 36,
+      synthMorphBuffer: eng.id === "synthmorph_builtin" ? options.synthMorphBuffer : null,
+    });
     results.push({
       id: eng.id,
       label: eng.label,

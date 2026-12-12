@@ -1776,7 +1776,7 @@ function render({ model, el }) {
             <input type="file" id="p-ct-dir" webkitdirectory directory multiple style="display:none;"/>
           </div>
         </div>
-        ${patient.normEngine === "synthmorph_custom" ? `
+        ${(patient.normEngine === "synthmorph_custom" || patient.coregEngine === "synthmorph_custom") ? `
         <div class="fdbs-file-box">
           <label><b>Custom SynthMorph FP16</b> (.onnx): ${patient.onnxModelName ? `<span style="color:#4ade80;">${patient.onnxModelName}</span>` : "<i>select .onnx file</i>"}</label>
           <input type="file" id="p-onnx-file" accept=".onnx"/>
@@ -2002,11 +2002,17 @@ function render({ model, el }) {
       const coregEngSel = createGlassySelect({
         options: [
           { value: "rigid_6dof", label: "6-DOF Rigid NMI (Recommended)" },
-          { value: "ants_syn", label: "ANTs SyN (Rigid + Diffeomorphic)" },
-          { value: "fireants", label: "FireANTs (Rigid + WebGPU Adam)" },
-          { value: "elastix", label: "Elastix (Rigid + B-Spline ASGD)" },
+          { value: "affine12", label: "12-DOF Infratentorial Affine" },
+          { value: "synthmorph_builtin", label: "Built-in SynthMorph FP16 (WebGPU)" },
+          { value: "fireants", label: "FireANTs (WebGPU Adam)" },
+          { value: "ants_syn", label: "ANTs SyN (Diffeomorphic)" },
+          { value: "elastix", label: "Elastix (B-Spline ASGD)" },
+          { value: "cerebnet", label: "CerebNet (FastSurfer)" },
+          { value: "unigradicon", label: "uniGradICON (Cerebellar Masked)" },
+          { value: "acapulco", label: "ACAPULCO (Lobule-Constrained)" },
+          { value: "synthmorph_custom", label: "Custom Local .onnx Model" },
         ],
-        value: ["rigid_6dof", "ants_syn", "fireants", "elastix"].includes(patient.coregEngine) ? patient.coregEngine : "rigid_6dof",
+        value: patient.coregEngine || "rigid_6dof",
         width: "100%",
         onChange: (val) => {
           patient.coregEngine = val;
@@ -2053,6 +2059,41 @@ function render({ model, el }) {
         patient.busy = true; renderSidebar();
         const lines = [];
         try {
+          const needBuiltinOnnx = patient.normEngine === "synthmorph_builtin" || (patient.ctVol && patient.coregEngine === "synthmorph_builtin");
+          if (needBuiltinOnnx && !patient.builtinOnnxBuffer) {
+            setLog("Loading built-in SynthMorph v3 FP16 (50.7 MB, cached after first load)...");
+            let resp = await fetch("/asset/synthmorph_fp16", { cache: "no-store" }).catch(() => null);
+            if (!resp || !resp.ok) {
+              const modelUrl = new URL("../models/synthmorph_fp16.onnx", import.meta.url).href;
+              resp = await fetch(modelUrl);
+            }
+            if (!resp.ok) throw new Error(`Failed to fetch built-in SynthMorph model (HTTP ${resp.status})`);
+            const total = parseInt(resp.headers.get("content-length") || "53162000", 10);
+            if (resp.body && resp.body.getReader) {
+              const reader = resp.body.getReader();
+              const chunks = [];
+              let received = 0;
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                chunks.push(value);
+                received += value.byteLength;
+                const pct = Math.min(100, Math.round((received / Math.max(1, total)) * 100));
+                setLog(`Downloading built-in SynthMorph v3 FP16: ${(received / 1e6).toFixed(1)} / ${(total / 1e6).toFixed(1)} MB (${pct}%)...`);
+              }
+              const merged = new Uint8Array(received);
+              let off = 0;
+              for (const c of chunks) { merged.set(c, off); off += c.byteLength; }
+              patient.builtinOnnxBuffer = merged.buffer;
+            } else {
+              patient.builtinOnnxBuffer = await resp.arrayBuffer();
+            }
+          }
+          const coregOnnxBuf = patient.coregEngine === "synthmorph_builtin" ? patient.builtinOnnxBuffer
+            : (patient.coregEngine === "synthmorph_custom" ? patient.onnxModelBuffer : null);
+          const onnxBuf = patient.normEngine === "synthmorph_builtin" ? patient.builtinOnnxBuffer
+            : (patient.normEngine === "synthmorph_custom" ? patient.onnxModelBuffer : null);
+
           if (patient.ctVol) {
             const cr = await coregisterCTtoMRI(
               patient.ctVol,
@@ -2060,46 +2101,11 @@ function render({ model, el }) {
               patient.brainShiftPass,
               (m) => setLog(m),
               patient.postopModality,
-              { method: patient.coregEngine }
+              { method: patient.coregEngine, synthMorphBuffer: coregOnnxBuf }
             );
             patient.coregRes = cr;
             patient.mriToCtMat = cr.mriToCtMat;
             lines.push(`<b>1. Co-reg ${patient.postopModality.toUpperCase()}→MRI</b> (${cr.engine || "6-DOF Rigid NMI"}): NMI ${cr.nmiBefore}→${cr.nmiAfter} (${cr.elapsedMs} ms)`);
-          }
-          let onnxBuf = null;
-          if (patient.normEngine === "synthmorph_builtin") {
-            if (!patient.builtinOnnxBuffer) {
-              setLog("Loading built-in SynthMorph v3 FP16 (50.7 MB, cached after first load)...");
-              let resp = await fetch("/asset/synthmorph_fp16", { cache: "no-store" }).catch(() => null);
-              if (!resp || !resp.ok) {
-                const modelUrl = new URL("../models/synthmorph_fp16.onnx", import.meta.url).href;
-                resp = await fetch(modelUrl);
-              }
-              if (!resp.ok) throw new Error(`Failed to fetch built-in SynthMorph model (HTTP ${resp.status})`);
-              const total = parseInt(resp.headers.get("content-length") || "53162000", 10);
-              if (resp.body && resp.body.getReader) {
-                const reader = resp.body.getReader();
-                const chunks = [];
-                let received = 0;
-                while (true) {
-                  const { done, value } = await reader.read();
-                  if (done) break;
-                  chunks.push(value);
-                  received += value.byteLength;
-                  const pct = Math.min(100, Math.round((received / Math.max(1, total)) * 100));
-                  setLog(`Downloading built-in SynthMorph v3 FP16: ${(received / 1e6).toFixed(1)} / ${(total / 1e6).toFixed(1)} MB (${pct}%)...`);
-                }
-                const merged = new Uint8Array(received);
-                let off = 0;
-                for (const c of chunks) { merged.set(c, off); off += c.byteLength; }
-                patient.builtinOnnxBuffer = merged.buffer;
-              } else {
-                patient.builtinOnnxBuffer = await resp.arrayBuffer();
-              }
-            }
-            onnxBuf = patient.builtinOnnxBuffer;
-          } else if (patient.normEngine === "synthmorph_custom" && patient.onnxModelBuffer) {
-            onnxBuf = patient.onnxModelBuffer;
           }
 
           const nr = await normalizeMRItoMNI(
