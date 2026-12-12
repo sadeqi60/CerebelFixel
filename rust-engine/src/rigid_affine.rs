@@ -257,12 +257,13 @@ pub fn coregister_rigid_6dof(
 pub fn normalize_affine_12dof(mri_vol: &Volume, mni_ref: &Volume) -> RigidAffineResult {
     let n_bins = 24usize;
     let c_mni = mni_ref.estimate_centroid();
-    let c_mri = mri_vol.estimate_centroid();
+    let c_mri_full = mri_vol.estimate_centroid();
+    let c_mri_head = mri_vol.estimate_head_centroid();
 
     let mut params = AffineParams {
-        tx: c_mri[0] - c_mni[0],
-        ty: c_mri[1] - c_mni[1],
-        tz: c_mri[2] - c_mni[2],
+        tx: c_mri_full[0] - c_mni[0],
+        ty: c_mri_full[1] - c_mni[1],
+        tz: c_mri_full[2] - c_mni[2],
         cx: c_mni[0],
         cy: c_mni[1],
         cz: c_mni[2],
@@ -289,45 +290,40 @@ pub fn normalize_affine_12dof(mri_vol: &Volume, mni_ref: &Volume) -> RigidAffine
         false,
     );
 
-    // Global 3D basin search
-    let mut best_global = compute_nmi(
-        &very_coarse,
-        mri_vol,
-        &build_affine_mat(&params),
-        None,
-        n_bins,
-        f32::INFINITY,
-        false,
-    );
-    let (b_tx, b_ty, b_tz) = (params.tx, params.ty, params.tz);
-    let (mut g_dx, mut g_dy, mut g_dz) = (0.0, 0.0, 0.0);
-    for dz in (-45..=45).step_by(15) {
-        for dy in (-30..=30).step_by(15) {
-            for dx in (-30..=30).step_by(15) {
-                params.tx = b_tx + dx as f64;
-                params.ty = b_ty + dy as f64;
-                params.tz = b_tz + dz as f64;
-                let sc = compute_nmi(
-                    &very_coarse,
-                    mri_vol,
-                    &build_affine_mat(&params),
-                    None,
-                    n_bins,
-                    f32::INFINITY,
-                    false,
-                );
-                if sc > best_global {
-                    best_global = sc;
-                    g_dx = dx as f64;
-                    g_dy = dy as f64;
-                    g_dz = dz as f64;
+    // Multi-start global 3D basin search over BOTH full-volume centroid and 175mm neck-cropped head centroid
+    let mut best_global = f64::NEG_INFINITY;
+    let mut best_t = [params.tx, params.ty, params.tz];
+    let starts = [
+        [c_mri_full[0] - c_mni[0], c_mri_full[1] - c_mni[1], c_mri_full[2] - c_mni[2]],
+        [c_mri_head[0] - c_mni[0], c_mri_head[1] - c_mni[1], c_mri_head[2] - c_mni[2]],
+    ];
+    for st in &starts {
+        for dz in (-45..=45).step_by(15) {
+            for dy in (-30..=30).step_by(15) {
+                for dx in (-30..=30).step_by(15) {
+                    params.tx = st[0] + dx as f64;
+                    params.ty = st[1] + dy as f64;
+                    params.tz = st[2] + dz as f64;
+                    let sc = compute_nmi(
+                        &very_coarse,
+                        mri_vol,
+                        &build_affine_mat(&params),
+                        None,
+                        n_bins,
+                        f32::INFINITY,
+                        false,
+                    );
+                    if sc > best_global {
+                        best_global = sc;
+                        best_t = [params.tx, params.ty, params.tz];
+                    }
                 }
             }
         }
     }
-    params.tx = b_tx + g_dx;
-    params.ty = b_ty + g_dy;
-    params.tz = b_tz + g_dz;
+    params.tx = best_t[0];
+    params.ty = best_t[1];
+    params.tz = best_t[2];
 
     let mut best_score = compute_nmi(
         &coarse,

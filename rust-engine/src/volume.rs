@@ -298,14 +298,22 @@ impl Volume {
     }
 
     pub fn estimate_centroid(&self) -> [f64; 3] {
+        self.estimate_centroid_impl(false)
+    }
+
+    /// Estimate intracranial head center-of-mass with automatic 175 mm superior-apex
+    /// (`robustfov`-style) neck cropping so full-neck clinical T1/CT scans align cleanly
+    /// onto cropped MNI152 brain templates without inferior neck-pull bias.
+    pub fn estimate_head_centroid(&self) -> [f64; 3] {
+        self.estimate_centroid_impl(true)
+    }
+
+    fn estimate_centroid_impl(&self, neck_crop: bool) -> [f64; 3] {
         let [nx, ny, nz] = self.shape;
-        let step = (nx.max(ny).max(nz) / 36).max(1);
+        let step = (nx.max(ny).max(nz) / 40).max(1);
         let thr = self.p2 + (self.p98 - self.p2) * 0.18;
         let a = &self.affine;
-        let mut sx = 0.0;
-        let mut sy = 0.0;
-        let mut sz = 0.0;
-        let mut w_sum = 0.0;
+        let mut pts: Vec<[f64; 3]> = Vec::with_capacity(4096);
         let mut x = 0;
         while x < nx {
             let mut y = 0;
@@ -321,16 +329,45 @@ impl Volume {
                         let xf = x as f64;
                         let yf = y as f64;
                         let zf = z as f64;
-                        sx += a[0] * xf + a[1] * yf + a[2] * zf + a[3];
-                        sy += a[4] * xf + a[5] * yf + a[6] * zf + a[7];
-                        sz += a[8] * xf + a[9] * yf + a[10] * zf + a[11];
-                        w_sum += 1.0;
+                        let wx = a[0] * xf + a[1] * yf + a[2] * zf + a[3];
+                        let wy = a[4] * xf + a[5] * yf + a[6] * zf + a[7];
+                        let wz = a[8] * xf + a[9] * yf + a[10] * zf + a[11];
+                        pts.push([wx, wy, wz]);
                     }
                     z += step;
                 }
                 y += step;
             }
             x += step;
+        }
+        if pts.is_empty() {
+            return [0.0, 0.0, 0.0];
+        }
+        let z_cut = if neck_crop {
+            let mut zs: Vec<f64> = pts.iter().map(|p| p[2]).collect();
+            zs.sort_by(|u, v| u.partial_cmp(v).unwrap_or(std::cmp::Ordering::Equal));
+            let z_top = zs[((zs.len() - 1) as f64 * 0.995) as usize];
+            let z_min = zs[0];
+            if z_top - z_min > 180.0 {
+                z_top - 175.0
+            } else {
+                f64::NEG_INFINITY
+            }
+        } else {
+            f64::NEG_INFINITY
+        };
+
+        let mut sx = 0.0;
+        let mut sy = 0.0;
+        let mut sz = 0.0;
+        let mut w_sum = 0.0;
+        for p in &pts {
+            if p[2] >= z_cut {
+                sx += p[0];
+                sy += p[1];
+                sz += p[2];
+                w_sum += 1.0;
+            }
         }
         if w_sum > 0.0 {
             [sx / w_sum, sy / w_sum, sz / w_sum]

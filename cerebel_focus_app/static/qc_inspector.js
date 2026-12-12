@@ -81,10 +81,104 @@ function computeSobelEdges(gray, w, h) {
 }
 
 /**
- * Compute explicit quantitative alignment & boundary deviation (mm) metrics
- * between two 2D slices (or across 3 orthogonal slices) on the same grid.
+ * Modality-invariant 2D Local NMI Peak Shift Estimator (mm) for cross-modal Co-Registration QC
+ * (Post-op CT vs Pre-op MRI). Avoids false 6-7mm edge errors caused by bright CT skull/metal
+ * streaks having no counterpart in T1 MRI, while faithfully detecting real anatomical shifts.
  */
-function computeSliceDeviationMetrics(grayA, grayB, w, h, spU, spV, edgeThresh = 42) {
+function computeCrossModalNmiShift(grayA, grayB, w, h, spU, spV) {
+  const bins = 16;
+  const hist = new Float32Array(bins * bins);
+  const hxArr = new Float32Array(bins);
+  const hyArr = new Float32Array(bins);
+
+  const evalNmi = (du, dv) => {
+    hist.fill(0);
+    hxArr.fill(0);
+    hyArr.fill(0);
+    let cnt = 0;
+    const y0 = Math.max(2, 2 - dv), y1 = Math.min(h - 2, h - 2 - dv);
+    const x0 = Math.max(2, 2 - du), x1 = Math.min(w - 2, w - 2 - du);
+    for (let y = y0; y < y1; y += 2) {
+      const rA = y * w;
+      const rB = (y + dv) * w;
+      for (let x = x0; x < x1; x += 2) {
+        const a = grayA[rA + x];
+        const b = grayB[rB + x + du];
+        if (a <= 12 || b <= 8 || b >= 228) continue; // mask background & CT metal streaks
+        const bi = Math.min(bins - 1, (a * bins) >> 8);
+        const bj = Math.min(bins - 1, (b * bins) >> 8);
+        hist[bi * bins + bj] += 1;
+        hxArr[bi] += 1;
+        hyArr[bj] += 1;
+        cnt++;
+      }
+    }
+    if (cnt < 30) return 1.0;
+    const inv = 1.0 / cnt;
+    let hx = 0, hy = 0, hxy = 0;
+    for (let i = 0; i < bins; i++) {
+      if (hxArr[i] > 0) { const p = hxArr[i] * inv; hx -= p * Math.log(p); }
+      if (hyArr[i] > 0) { const p = hyArr[i] * inv; hy -= p * Math.log(p); }
+    }
+    for (let k = 0; k < bins * bins; k++) {
+      if (hist[k] > 0) { const p = hist[k] * inv; hxy -= p * Math.log(p); }
+    }
+    return hxy > 1e-9 ? (hx + hy) / hxy : 1.0;
+  };
+
+  const nmi0 = evalNmi(0, 0);
+  // Coarse search [-6..+6] step 2, then fine [-1..+1] around peak
+  let bestU = 0, bestV = 0, bestNmi = nmi0;
+  for (let dv = -6; dv <= 6; dv += 2) {
+    for (let du = -6; du <= 6; du += 2) {
+      const v = evalNmi(du, dv);
+      if (v > bestNmi + 1e-4) { bestNmi = v; bestU = du; bestV = dv; }
+    }
+  }
+  const cU = bestU, cV = bestV;
+  for (let dv = cV - 1; dv <= cV + 1; dv++) {
+    for (let du = cU - 1; du <= cU + 1; du++) {
+      const v = evalNmi(du, dv);
+      if (v > bestNmi + 1e-4) { bestNmi = v; bestU = du; bestV = dv; }
+    }
+  }
+  // Sub-pixel parabolic refinement around peak
+  let subU = bestU, subV = bestV;
+  const uL = evalNmi(bestU - 1, bestV), uR = evalNmi(bestU + 1, bestV);
+  const dU = uL - 2 * bestNmi + uR;
+  if (dU < -1e-6) subU += clamp(0.5 * (uL - uR) / dU, -0.5, 0.5);
+  const vL = evalNmi(bestU, bestV - 1), vR = evalNmi(bestU, bestV + 1);
+  const dV = vL - 2 * bestNmi + vR;
+  if (dV < -1e-6) subV += clamp(0.5 * (vL - vR) / dV, -0.5, 0.5);
+
+  // If gain over zero-shift is negligible (<0.002 NMI), treat as sub-pixel aligned
+  const gain = bestNmi - nmi0;
+  const effU = gain < 0.002 ? subU * 0.25 : subU;
+  const effV = gain < 0.002 ? subV * 0.25 : subV;
+  const shiftMm = Math.hypot(effU * spU, effV * spV);
+  const maxAxisMm = Math.max(Math.abs(effU * spU), Math.abs(effV * spV));
+  const alignPct = clamp(100 - shiftMm * 14, 0, 100);
+  return {
+    ncc: nmi0 - 1.0,
+    edgeNcc: bestNmi,
+    meanDevMm: shiftMm,
+    hd95Mm: maxAxisMm,
+    edgeOverlapPct: alignPct,
+    sliceNmi: nmi0,
+    valid: nmi0 > 1.0005,
+  };
+}
+
+/**
+ * Compute explicit quantitative alignment & boundary deviation (mm) metrics
+ * between two 2D slices on the same grid. Uses modality-invariant NMI shift
+ * for cross-modal Co-Registration (CT <-> MRI) and Sobel edge Chamfer distance
+ * for same-modal Normalization (Warped MRI <-> 7T Template).
+ */
+function computeSliceDeviationMetrics(grayA, grayB, w, h, spU, spV, edgeThresh = 42, isCrossModal = false) {
+  if (isCrossModal) {
+    return computeCrossModalNmiShift(grayA, grayB, w, h, spU, spV);
+  }
   const n = w * h;
   let sumA = 0, sumB = 0, cnt = 0;
   for (let i = 0; i < n; i++) {
@@ -473,9 +567,9 @@ export function createQCInspector({
       : planeType === "cor" ? orig[1] + st.iy * sp[1]
       : orig[0] + st.ix * sp[0];
 
-    // Quantitative metrics for this slice
+    // Quantitative metrics for this slice (modality-invariant NMI shift for Co-Reg, edge Chamfer for Norm)
     const metrics = (volA && volB)
-      ? computeSliceDeviationMetrics(sA.data, sB.data, w, h, spU, spV, st.edgeThresh)
+      ? computeSliceDeviationMetrics(sA.data, sB.data, w, h, spU, spV, st.edgeThresh, st.domain === "coreg")
       : { ncc: 0, edgeNcc: 0, meanDevMm: 0, hd95Mm: 0, edgeOverlapPct: 0, valid: false };
     st.lastMetrics[planeType] = metrics;
 
@@ -754,9 +848,9 @@ export function createQCInspector({
       const xformStr = cr ? `t=(${(p.tx || 0).toFixed(1)}, ${(p.ty || 0).toFixed(1)}, ${(p.tz || 0).toFixed(1)}) mm · r=(${(p.rx || 0).toFixed(1)}, ${(p.ry || 0).toFixed(1)}, ${(p.rz || 0).toFixed(1)})°` : "Loaded from session";
       els.scorecard.innerHTML = `
         <div class="qc-stat"><span class="qc-stat-k">Co-Reg Status</span><span class="qc-badge ${statusCls}">${statusTxt}</span></div>
-        <div class="qc-stat"><span class="qc-stat-k">Mean Edge Deviation</span><span class="qc-stat-v ${meanDev <= 2.0 ? "good" : meanDev <= 3.2 ? "mid" : "bad"}">${validArr.length ? `${meanDev.toFixed(2)} mm` : "—"}</span></div>
-        <div class="qc-stat"><span class="qc-stat-k">95th-Pct Edge Δ (HD95)</span><span class="qc-stat-v">${validArr.length ? `${hd95.toFixed(2)} mm` : "—"}</span></div>
-        <div class="qc-stat"><span class="qc-stat-k">Boundaries ≤ 2 mm</span><span class="qc-stat-v">${validArr.length ? `${avgOverlap.toFixed(0)}%` : "—"}</span></div>
+        <div class="qc-stat"><span class="qc-stat-k">Residual NMI Shift</span><span class="qc-stat-v ${meanDev <= 2.0 ? "good" : meanDev <= 3.2 ? "mid" : "bad"}">${validArr.length ? `${meanDev.toFixed(2)} mm` : "—"}</span></div>
+        <div class="qc-stat"><span class="qc-stat-k">Peak Axis Shift</span><span class="qc-stat-v">${validArr.length ? `${hd95.toFixed(2)} mm` : "—"}</span></div>
+        <div class="qc-stat"><span class="qc-stat-k">Alignment Score</span><span class="qc-stat-v">${validArr.length ? `${avgOverlap.toFixed(0)}%` : "—"}</span></div>
         <div class="qc-stat"><span class="qc-stat-k">Pipeline NMI</span><span class="qc-stat-v">${nmiStr}</span></div>
         <div class="qc-stat"><span class="qc-stat-k">Engine / Transform</span><span class="qc-stat-v qc-stat-sm">${engStr} · ${xformStr}</span></div>
       `;
