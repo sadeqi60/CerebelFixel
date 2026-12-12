@@ -377,11 +377,11 @@
   height: 100% !important;
 }
 
-/* Hover/Click Top-Left Floating Pill Bar (positioned cleanly below translucent header) */
+/* Hover/Click Top-Left Floating Views & Tools Menu (exact style parity with Controls menu) */
 .fdbs-hud-dock {
   position: absolute;
-  top: 82px;
-  left: 16px;
+  top: 70px;
+  left: 14px;
   z-index: 30;
   display: flex;
   align-items: center;
@@ -393,13 +393,13 @@
   color: var(--pill-text);
   border: 1px solid var(--pill-border);
   border-radius: 999px;
-  padding: 9px 18px;
-  font-size: 14.5px;
+  padding: 8px 16px;
+  font-size: 13.5px;
   font-weight: 700;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 10px 28px rgba(0, 14, 48, 0.36);
   backdrop-filter: blur(18px) saturate(180%);
   -webkit-backdrop-filter: blur(18px) saturate(180%);
@@ -410,7 +410,7 @@
 .fdbs-pill-trigger:hover {
   background: var(--pill-bg-hover);
   border-color: rgba(250, 70, 22, 0.72);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 10px 30px rgba(250, 70, 22, 0.26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 10px 32px rgba(250, 70, 22, 0.28);
 }
 
 .fdbs-pill-dot {
@@ -424,15 +424,15 @@
 .fdbs-hud-panel {
   display: none;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: nowrap;
-  background: var(--pill-bg);
-  border: 1px solid var(--pill-border);
-  border-radius: 999px;
-  padding: 6px 12px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 12px 32px rgba(0, 14, 48, 0.38);
-  backdrop-filter: blur(18px) saturate(180%);
-  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 6px 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 22px 56px rgba(0, 10, 42, 0.50);
+  backdrop-filter: blur(28px) saturate(200%);
+  -webkit-backdrop-filter: blur(28px) saturate(200%);
 }
 
 .fdbs-hud-dock.open .fdbs-hud-panel {
@@ -440,29 +440,30 @@
 }
 
 .fdbs-hud-chip {
-  background: var(--chip-bg);
-  color: var(--chip-text);
-  border: 1px solid var(--chip-border);
-  border-radius: 999px;
-  padding: 6px 12px;
-  font-size: 13.5px;
+  background: var(--panel-alt);
+  color: var(--pill-text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 5px 10px;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.15s ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition: all 0.16s ease;
 }
 
 .fdbs-hud-chip:hover {
-  background: rgba(0, 33, 165, 0.82);
-  color: #ffffff;
-  border-color: rgba(147, 197, 253, 0.65);
+  background: var(--pill-bg-hover);
+  color: var(--text);
+  border-color: rgba(250, 70, 22, 0.65);
 }
 
 .fdbs-hud-chip.active {
-  background: var(--uf-orange);
+  background: linear-gradient(135deg, var(--uf-blue), var(--uf-blue-rich));
   color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.45);
-  box-shadow: 0 2px 12px rgba(250, 70, 22, 0.45);
+  border-color: var(--uf-orange);
+  box-shadow: 0 2px 12px rgba(0, 33, 165, 0.42);
 }
 
 .fdbs-hud-sep {

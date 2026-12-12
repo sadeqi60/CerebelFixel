@@ -262,7 +262,7 @@ function render({ model, el }) {
     mriVoidCutoff: 0.25,
     showCtArtifact3D: false,
     warpNudge: { cx: 0, cy: -56, cz: -32, dx: 0, dy: 0, dz: 0, sigma: 16 },
-    statusLog: "Upload native Pre-op MRI & Post-op CT/MRI (.nii/.nii.gz) or click a Cerebellar Ataxia Demo button.",
+    statusLog: "Upload native Pre-op MRI & Post-op CT/MRI (.nii/.nii.gz) or inspect the preloaded default patient session.",
     busy: false,
     coregRes: null,
     normRes: null,
@@ -280,7 +280,7 @@ function render({ model, el }) {
     xrayApUrl: null,
     xrayLatUrl: null,
     results: { left: null, right: null },
-    status: "Load a thin-slice Post-op CT (or Demo: Post-op CT) for 3D Template-NCC / DiODe v3 detection, or choose Dual-Plane X-Ray / Manual.",
+    status: "Load a thin-slice Post-op CT for 3D Template-NCC / DiODe v3 detection, or choose Dual-Plane X-Ray / Manual.",
   };
 
   let leads = JSON.parse(JSON.stringify(model.get("leads") || CLINICAL_PRESETS["Ataxia — Dentate Nucleus (Bilateral)"].leads));
@@ -335,7 +335,6 @@ function render({ model, el }) {
         </div>
       </div>
       <div class="fdbs-toolbar">
-        <div id="fdbs-preset-host"></div>
         <button class="fdbs-btn" id="fdbs-toggle-2d" title="Toggle 2D Tri-Planar 7T Ex Vivo MRI">7T Slices</button>
         <button class="fdbs-btn fdbs-btn-qc" id="fdbs-open-qc" title="Open CerebelFixel Registration QC">Registration QC</button>
         <button class="fdbs-btn active" id="fdbs-toggle-fx" title="Toggle Dynamic Neural Signal Effects">Signal FX</button>
@@ -375,7 +374,7 @@ function render({ model, el }) {
           </div>
 
           <div class="fdbs-hud-dock" id="fdbs-hud-dock">
-            <button class="fdbs-hud-pill" id="fdbs-hud-pill" title="Hover or click to pin Views &amp; Tools">
+            <button class="fdbs-pill-trigger" id="fdbs-hud-pill" title="Hover or click to pin Views &amp; Tools">
               <span class="fdbs-pill-dot"></span> Views &amp; Tools
             </button>
             <div class="fdbs-hud-panel" id="fdbs-hud-panel">
@@ -577,13 +576,8 @@ function render({ model, el }) {
   }
 
   let selectedPresetName = model.get("selected_preset") || "Ataxia — Dentate Nucleus (Bilateral)";
-  const presetSel = createGlassySelect({
-    options: Object.keys(CLINICAL_PRESETS).map((name) => ({ value: name, label: name })),
-    value: selectedPresetName,
-    alignLeft: true,
-    onChange: (val) => applyClinicalPreset(val),
-  });
-  root.querySelector("#fdbs-preset-host").appendChild(presetSel.el);
+  if (!CLINICAL_PRESETS[selectedPresetName]) selectedPresetName = "Ataxia — Dentate Nucleus (Bilateral)";
+  const presetSel = { value: selectedPresetName };
 
   // ---- Three.js Scene (preserveDrawingBuffer: true for crisp PDF screenshots!) ----
   const scene = new THREE.Scene();
@@ -1759,10 +1753,6 @@ function render({ model, el }) {
         </div>
         <div style="font-size:12.5px;color:var(--muted);">100% client-side in browser RAM — zero patient files ever leave your computer.</div>
         <div class="fdbs-row" style="gap:6px;">
-          <button class="fdbs-btn active" id="p-demo-ct" style="flex:1;" ${patient.busy ? "disabled" : ""}>Demo: Post-op CT</button>
-          <button class="fdbs-btn" id="p-demo-mri" style="flex:1;" ${patient.busy ? "disabled" : ""}>Demo: Post-op MRI</button>
-        </div>
-        <div class="fdbs-row" style="gap:6px;">
           <button class="fdbs-btn" id="p-save-session" style="flex:1;" title="Save full session (leads, registration, slices, orientation, annotations, view) to JSON">Save Session</button>
           <button class="fdbs-btn" id="p-load-session" style="flex:1;" title="Restore a previously saved session file">Load Session</button>
         </div>
@@ -1990,21 +1980,6 @@ function render({ model, el }) {
           renderSidebar();
         });
       }
-
-      const loadDemo = async (mod) => {
-        if (!mniRefVol) { setLog("2mm MNI reference volume not loaded."); return; }
-        patient.busy = true; setLog(`Generating synthetic native Pre-op MRI + shifted Post-op ${mod.toUpperCase()} with bilateral STN electrodes...`);
-        await new Promise((r) => setTimeout(r, 20));
-        const demo = generateSyntheticNativeCase(mniRefVol, mod);
-        patient.mriVol = demo.mriVol;
-        patient.ctVol = demo.ctVol;
-        patient.postopModality = mod;
-        patient.busy = false;
-        setLog(`Synthetic native <b>Post-op ${mod.toUpperCase()}</b> case ready! Click <b>Run Full Pipeline</b> to co-register, normalize, and auto-fit leads.`);
-        renderSidebar();
-      };
-      upCard.querySelector("#p-demo-ct").addEventListener("click", () => loadDemo("ct"));
-      upCard.querySelector("#p-demo-mri").addEventListener("click", () => loadDemo("mri"));
 
       const postModSel = createGlassySelect({
         options: [
@@ -2598,7 +2573,6 @@ function render({ model, el }) {
             <button class="fdbs-btn" id="o-detect-both" style="flex:1;" ${!hasCT ? "disabled" : ""}>Detect L &amp; R</button>
             <button class="fdbs-btn" id="o-flip180" title="Resolve 180° CT ambiguity">Flip 180°</button>
           </div>
-          ${!hasCT ? `<button class="fdbs-btn" id="o-load-demo-ct" style="width:100%;">Load Demo Post-op CT (with Embedded C-Marker)</button>` : ""}
         ` : orientState.method === "xray" ? `
           <div class="fdbs-slider-row"><span>AP Offset (L↔R)</span><input type="range" id="o-x-ap" min="-1" max="1" step="0.05" value="${orientState.apOffset[lid]}"/><span class="fdbs-val" id="o-x-ap-v">${orientState.apOffset[lid].toFixed(2)}</span></div>
           <div class="fdbs-slider-row"><span>Lat Offset (P↔A)</span><input type="range" id="o-x-lat" min="-1" max="1" step="0.05" value="${orientState.latOffset[lid]}"/><span class="fdbs-val" id="o-x-lat-v">${orientState.latOffset[lid].toFixed(2)}</span></div>
@@ -2888,34 +2862,6 @@ function render({ model, el }) {
         flipBtn.addEventListener("click", () => {
           lead.rotDeg = (((lead.rotDeg || 0) + 180 + 180) % 360 + 360) % 360 - 180;
           orientState.status = `Flipped ${lead.label} by 180° → <b>${lead.rotDeg >= 0 ? "+" : ""}${Math.round(lead.rotDeg)}°</b>`;
-          updateAll(true);
-          renderSidebar();
-        });
-      }
-
-      const demoCtBtn = vizCard.querySelector("#o-load-demo-ct");
-      if (demoCtBtn) {
-        demoCtBtn.addEventListener("click", async () => {
-          if (!mniRefVol) return;
-          orientState.status = "Generating synthetic Post-op CT with embedded radiopaque C-markers (L=+35°, R=−28°)...";
-          renderSidebar();
-          await new Promise((r) => setTimeout(r, 15));
-          const demo = generateSyntheticNativeCase(mniRefVol, "ct");
-          patient.mriVol = demo.mriVol;
-          patient.ctVol = demo.ctVol;
-          patient.postopModality = "ct";
-          const cr = await coregisterCTtoMRI(patient.ctVol, patient.mriVol, true, () => {}, "ct");
-          patient.mriToCtMat = cr.mriToCtMat;
-          const nr = await normalizeMRItoMNI(patient.mriVol, mniRefVol, {}, () => {});
-          patient.mniToNativeMriMat = nr.mniToNativeMriMat;
-          patient.warpField = null;
-          refreshPatientWarpedVolumes(true);
-          const msgs = [];
-          for (const ld of leads) {
-            const res = runCTOrient(ld);
-            if (res) msgs.push(`${ld.label}: <b>${res.angleDeg >= 0 ? "+" : ""}${res.angleDeg}°</b>`);
-          }
-          orientState.status = `Demo CT ready &amp; DiODe v2 detected — ${msgs.join(" · ")} (True: L=+35°, R=−28°)`;
           updateAll(true);
           renderSidebar();
         });
@@ -5015,12 +4961,16 @@ function render({ model, el }) {
     patient.mniToNativeMriMat = mat4Identity();
     patient.sliceSource = "7t";
     patient.warpNudge = { cx: 0, cy: -56, cz: -32, dx: 0, dy: 0, dz: 0, sigma: 16 };
-    patient.statusLog = "Cleared! Upload native Pre-op MRI & Post-op CT/MRI or click a Demo button.";
+    patient.statusLog = "Cleared! Upload native Pre-op MRI & Post-op CT/MRI or load a saved session.";
     updateCtArtifactCloud(null);
 
     orientState.results = { left: null, right: null };
     orientState.markerDistOverride = { left: null, right: null };
-    orientState.status = "Cleared. Load a Post-op CT (or Demo: Post-op CT) for orientation detection.";
+    orientState.status = "Cleared. Load a Post-op CT for orientation detection.";
+
+    activeTab = "patient";
+    root.querySelectorAll(".fdbs-tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === "patient"));
+    tractsMode = "activated";
 
     showSlices2D = false;
     root.querySelector("#fdbs-toggle-2d").classList.remove("active");
