@@ -1351,6 +1351,7 @@ function render({ model, el }) {
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
+        canvas.style.aspectRatio = `${w} / ${h}`;
       }
       const ctx = canvas.getContext("2d");
       const imgData = ctx.createImageData(w, h);
@@ -1779,10 +1780,6 @@ function render({ model, el }) {
         <div class="fdbs-file-box">
           <label><b>Custom SynthMorph FP16</b> (.onnx): ${patient.onnxModelName ? `<span style="color:#4ade80;">${patient.onnxModelName}</span>` : "<i>select .onnx file</i>"}</label>
           <input type="file" id="p-onnx-file" accept=".onnx"/>
-        </div>` : ["cerebnet", "unigradicon", "acapulco"].includes(patient.normEngine) ? `
-        <div class="fdbs-file-box">
-          <label><b>Optional ${patient.normEngine.toUpperCase()} ONNX</b> (.onnx): ${patient.auxOnnxName ? `<span style="color:#4ade80;">${patient.auxOnnxName}</span>` : "<i>uses built-in engine automatically if empty</i>"}</label>
-          <input type="file" id="p-aux-onnx-file" accept=".onnx"/>
         </div>` : ""}
       `;
       tabBody.appendChild(upCard);

@@ -520,11 +520,11 @@
 .fdbs-slices-strip {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 10px;
+  padding: 8px 12px;
   background: var(--panel);
   border-top: 1px solid var(--border);
-  height: 192px;
+  height: clamp(250px, 31vh, 296px);
   flex-shrink: 0;
   z-index: 14;
 }
@@ -537,14 +537,18 @@
   position: relative;
   background: #020611;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: 10px;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
+  min-height: 0;
+  min-width: 0;
 }
 
 .fdbs-slice-card canvas {
+  height: 100%;
+  width: auto;
   max-width: 100%;
   max-height: 100%;
   cursor: crosshair;
