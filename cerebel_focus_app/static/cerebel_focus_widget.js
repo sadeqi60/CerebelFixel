@@ -338,23 +338,22 @@ function render({ model, el }) {
         </div>
         <div>
           <div class="fdbs-title">CerebelFixel</div>
-          <div class="fdbs-subtitle">
-            <span class="fdbs-math">5 Atlases · N<sub>struct</sub> = ${meshesMeta.length}</span> · <span class="fdbs-math">N<sub>tracts</sub> = ${tractsMeta.length}</span> · SUIT · Nettekoven 2024 · MDTB · Buckner · FOCUS 100 μm
-          </div>
         </div>
       </div>
       <div class="fdbs-toolbar">
         <div id="fdbs-preset-host"></div>
         <button class="fdbs-btn" id="fdbs-toggle-2d" title="Toggle 2D Tri-Planar 7T Ex Vivo MRI">7T Slices</button>
-        <button class="fdbs-btn fdbs-btn-qc" id="fdbs-open-qc" title="Open Interactive Co-Registration &amp; Normalization Deviation QC Studio">QC Studio</button>
+        <button class="fdbs-btn fdbs-btn-qc" id="fdbs-open-qc" title="Open CerebelFixel Registration QC">Registration QC</button>
         <button class="fdbs-btn active" id="fdbs-toggle-fx" title="Toggle Dynamic Neural Signal Effects">Signal FX</button>
         <div class="fdbs-export-wrap" id="fdbs-export-wrap">
-          <button class="fdbs-btn" id="fdbs-export-trigger" title="Export Atlas SVG, CSV, PDF, JSON, or ZIP">Export ▾</button>
+          <button class="fdbs-btn" id="fdbs-export-trigger" title="Export Atlas SVG, Scene PNG, QC SVG, CSV, JSON, Full PDF, or ZIP">Export ▾</button>
           <div class="fdbs-export-menu" id="fdbs-export-menu">
             <button class="fdbs-export-item" id="fdbs-export-svg"><span>Atlas SVG</span><span class="fdbs-export-tag">Vector</span></button>
-            <button class="fdbs-export-item" id="fdbs-export-csv"><span>Data CSV</span><span class="fdbs-export-tag">Table</span></button>
-            <button class="fdbs-export-item" id="fdbs-export-pdf"><span>Full PDF</span><span class="fdbs-export-tag">Report</span></button>
-            <button class="fdbs-export-item" id="fdbs-export-json"><span>Data JSON</span><span class="fdbs-export-tag">Raw</span></button>
+            <button class="fdbs-export-item" id="fdbs-export-png"><span>Scene PNG</span><span class="fdbs-export-tag">Image</span></button>
+            <button class="fdbs-export-item" id="fdbs-export-qc-svg"><span>QC SVG</span><span class="fdbs-export-tag">Vector</span></button>
+            <button class="fdbs-export-item" id="fdbs-export-csv"><span>Data + QC CSV</span><span class="fdbs-export-tag">Table</span></button>
+            <button class="fdbs-export-item" id="fdbs-export-json"><span>Data + QC JSON</span><span class="fdbs-export-tag">Raw</span></button>
+            <button class="fdbs-export-item" id="fdbs-export-pdf"><span>Full PDF</span><span class="fdbs-export-tag">All-in-One</span></button>
             <button class="fdbs-export-item" id="fdbs-export-zip"><span>ZIP of All</span><span class="fdbs-export-tag">Bundle</span></button>
             <button class="fdbs-export-item" id="fdbs-save-session" style="border-top:1px solid var(--border);margin-top:3px;padding-top:7px;"><span>Save Session</span><span class="fdbs-export-tag">.json</span></button>
             <button class="fdbs-export-item" id="fdbs-load-session"><span>Load Session</span><span class="fdbs-export-tag">Restore</span></button>
@@ -1733,11 +1732,14 @@ function render({ model, el }) {
     }
   }
 
+  let qcInspector = null;
+
   function updateAll(syncToPython = false) {
     rebuildLeads3D();
     rebuildStereotacticHandles();
     computeLocalizationAndConnectomics(syncToPython);
     updateMRISlices();
+    if (qcInspector) qcInspector.refreshIfOpen();
   }
 
   // ---- Sidebar Rendering ----
@@ -3088,6 +3090,7 @@ function render({ model, el }) {
 
       const applyVis = () => {
         for (const e of structEntries) e.mesh.visible = visibleStructCodes.has(e.meta.code) && visibleHemi[e.meta.hemi];
+        if (qcInspector) qcInspector.refreshIfOpen();
       };
 
       const renderList = (q = "") => {
@@ -3140,6 +3143,7 @@ function render({ model, el }) {
       optCard.querySelector("#fdbs-filter-contact-rois").addEventListener("click", () => {
         const hits = filterVisibleToLeadContacts(null);
         atlasFilterStatus = `Filtered all 5 cerebellar atlases: showing <b>${hits}</b> ROIs containing lead contacts.`;
+        if (qcInspector) qcInspector.refreshIfOpen();
         renderSidebar();
       });
       optCard.querySelector("#fdbs-show-all-rois").addEventListener("click", () => {
@@ -3148,6 +3152,7 @@ function render({ model, el }) {
           en.mesh.visible = visibleHemi[en.meta.hemi];
         }
         atlasFilterStatus = `Showing all <b>${structEntries.length}</b> cerebellar &amp; ataxia ROIs.`;
+        if (qcInspector) qcInspector.refreshIfOpen();
         renderSidebar();
       });
       atlasCard.querySelectorAll("[data-atlas-filter]").forEach((btn) => {
@@ -3409,6 +3414,21 @@ function render({ model, el }) {
     for (const h of lastTractHits) {
       rows.push(["ATAXIA_TRACT_RECRUITED", h.id, h.name, h.hemi, `${h.activatedPct}%`, `${h.activatedLines}/${h.totalLines}`, h.group, ""]);
     }
+    if (qcInspector) {
+      const qcm = qcInspector.getQCMetrics();
+      for (const [tag, m] of [["QC_COREGISTRATION", qcm.coreg], ["QC_NORMALIZATION", qcm.norm]]) {
+        rows.push([
+          tag,
+          m.status,
+          `${m.labelA} vs ${m.labelB}`,
+          m.available ? `MeanEdgeDev=${m.meanEdgeDevMm}mm` : "N/A",
+          m.available ? `HD95=${m.hd95Mm}mm` : "",
+          m.available ? `Within2mm=${m.edgeOverlapPct}%` : "",
+          m.available ? `NCC=${m.ncc}` : "",
+          m.nmiAfter != null ? `NMI:${m.nmiBefore}->${m.nmiAfter}` : "",
+        ]);
+      }
+    }
     return rows.map((r) => r.map(esc).join(",")).join("\n");
   }
 
@@ -3430,10 +3450,11 @@ function render({ model, el }) {
     } : null;
     const atlasByCode = Object.fromEntries(meshesMeta.map((s) => [s.code, s.atlas || "focus_nuclei"]));
     return JSON.stringify({
-      app: "CerebelFixel (Cerebellar Ataxia Multi-Atlas DBS Studio)",
+      app: "CerebelFixel",
       atlases: ATLAS_CATALOG.map(({ id, label, ref }) => ({ id, label, ref })),
       generatedAt: new Date().toISOString(),
       preset: presetSel.value,
+      registrationQC: qcInspector ? qcInspector.getQCMetrics() : null,
       pipeline: {
         preopMri: patient.mriVol ? { name: patient.mriVol.name, shape: patient.mriVol.shape, spacingMm: patient.mriVol.spacing } : null,
         postopScan: patient.ctVol ? { name: patient.ctVol.name, modality: patient.postopModality, shape: patient.ctVol.shape, spacingMm: patient.ctVol.spacing } : null,
@@ -3633,7 +3654,7 @@ function render({ model, el }) {
     doc.text("CerebelFixel", 14, 12);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8.8);
-    doc.text("Cerebellar Ataxia Multi-Atlas DBS Studio  |  SUIT · Nettekoven 2024 · MDTB · Buckner · FOCUS 100 um · SynthMorph", 14, 19);
+    doc.text("Cerebellar Ataxia Multi-Atlas DBS  |  SUIT · Nettekoven 2024 · MDTB · Buckner · FOCUS 100 um · SynthMorph", 14, 19);
 
     doc.setTextColor(20, 30, 55);
     doc.setFont("helvetica", "normal");
@@ -4030,7 +4051,79 @@ function render({ model, el }) {
       doc.text(h.hemi, 150, y2); doc.text(`${h.activatedPct}% (${h.activatedLines}/${h.totalLines})`, 166, y2);
       y2 += 5.0;
     }
+
+    // Unified Registration QC Section (Co-Registration + Normalization Deviation Visuals & Scorecard)
+    if (qcInspector) {
+      const qcFigs = qcInspector.captureQCFigures();
+      const blocks = [
+        { title: "Co-Registration QC (Post-op CT/MRI vs Pre-op MRI) — Edge Contour Deviation", snap: qcFigs.coreg },
+        { title: "Normalization QC (Warped Native MRI/CT vs MNI152 7T & Atlases) — Edge & Atlas Contours", snap: qcFigs.norm },
+      ].filter((b) => b.snap && b.snap.metrics.available && b.snap.images);
+      if (blocks.length > 0) {
+        let yq = addPageHeader("CerebelFixel Registration QC — Co-Registration & Normalization Deviation");
+        doc.setTextColor(0, 33, 165);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(11.5);
+        doc.text(`${secNum++}. Registration QC: Quantitative Deviation & Multi-Planar Visual Verification`, 14, yq);
+        yq += 5.5;
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8.0);
+        doc.setTextColor(50, 65, 95);
+        doc.text("Color Legend: Cyan = Reference Edges | Orange = Moving Edges | White = Exact Alignment | Colored Outlines = Active 3D Atlas ROIs", 14, yq);
+        yq += 6.0;
+
+        for (const blk of blocks) {
+          const m = blk.snap.metrics;
+          const im = blk.snap.images;
+          if (yq + 82 > 286) yq = addPageHeader("CerebelFixel Registration QC (cont.)");
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(9.5);
+          doc.setTextColor(0, 33, 165);
+          doc.text(blk.title, 14, yq);
+          yq += 4.5;
+          doc.setFont("helvetica", "normal");
+          doc.setFontSize(8.0);
+          doc.setTextColor(15, 23, 42);
+          const summary = `Status: ${m.status}  |  Mean Edge Dev: ${m.meanEdgeDevMm} mm  |  HD95: ${m.hd95Mm} mm  |  Within 2mm: ${m.edgeOverlapPct}%  |  NCC: ${m.ncc}  |  NMI: ${m.nmiBefore ?? "-"} -> ${m.nmiAfter ?? "-"}`;
+          doc.text(summary, 14, yq);
+          yq += 3.5;
+
+          const swRow = 58, shRow = 44;
+          doc.setDrawColor(0, 33, 165);
+          doc.setLineWidth(0.25);
+          doc.addImage(im.ax, "PNG", 14, yq, swRow, shRow); doc.rect(14, yq, swRow, shRow);
+          doc.addImage(im.cor, "PNG", 76, yq, swRow, shRow); doc.rect(76, yq, swRow, shRow);
+          doc.addImage(im.sag, "PNG", 138, yq, swRow, shRow); doc.rect(138, yq, swRow, shRow);
+          doc.setFont("helvetica", "oblique");
+          doc.setFontSize(7.8);
+          doc.setTextColor(50, 65, 95);
+          doc.text(`Axial z = ${m.posMm[2]} mm`, 14, yq + shRow + 3.6);
+          doc.text(`Coronal y = ${m.posMm[1]} mm`, 76, yq + shRow + 3.6);
+          doc.text(`Sagittal x = ${m.posMm[0]} mm`, 138, yq + shRow + 3.6);
+          yq += shRow + 10.5;
+        }
+      }
+    }
     return doc;
+  }
+
+  function exportScenePNG() {
+    const dataUrl = captureAnnotated3DDataURL();
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = "CerebelFixel_Scene.png";
+    a.click();
+  }
+
+  function exportQCSVG() {
+    if (!qcInspector) return;
+    const svg = qcInspector.buildQCSvg();
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "CerebelFixel_Registration_QC.svg";
+    a.click();
+    URL.revokeObjectURL(a.href);
   }
 
   async function exportPDFReport() {
@@ -4056,6 +4149,9 @@ function render({ model, el }) {
       const { default: JSZip } = await import("https://esm.sh/jszip@3.10.1");
       const zip = new JSZip();
       zip.file("CerebelFixel_Atlas.svg", buildAtlasSVGString());
+      const scenePngUrl = captureAnnotated3DDataURL();
+      zip.file("CerebelFixel_Scene.png", scenePngUrl.split(",")[1], { base64: true });
+      if (qcInspector) zip.file("CerebelFixel_Registration_QC.svg", qcInspector.buildQCSvg());
       zip.file("CerebelFixel_Data.csv", buildCSVString());
       zip.file("CerebelFixel_Report.json", buildJSONString());
       const pdfDoc = await buildPDFDoc();
@@ -4489,9 +4585,13 @@ function render({ model, el }) {
     renderSidebar();
   }
 
-  const qcInspector = createQCInspector({
+  qcInspector = createQCInspector({
     root,
     getState: () => ({ mriMeta, mriU8, patient, structEntries, leads, slicePos }),
+    onSliceChange: (pos) => {
+      slicePos = { x: pos.x, y: pos.y, z: pos.z };
+      updateMRISlices();
+    },
   });
 
   root.querySelector("#fdbs-open-qc")?.addEventListener("click", () => {
@@ -4552,6 +4652,8 @@ function render({ model, el }) {
     exportWrap.classList.toggle("open", willOpen);
   });
   root.querySelector("#fdbs-export-svg").addEventListener("click", () => { exportWrap.classList.remove("open"); exportAtlasSVG(); });
+  root.querySelector("#fdbs-export-png").addEventListener("click", () => { exportWrap.classList.remove("open"); exportScenePNG(); });
+  root.querySelector("#fdbs-export-qc-svg").addEventListener("click", () => { exportWrap.classList.remove("open"); exportQCSVG(); });
   root.querySelector("#fdbs-export-csv").addEventListener("click", () => { exportWrap.classList.remove("open"); exportCSV(); });
   root.querySelector("#fdbs-export-pdf").addEventListener("click", () => { exportWrap.classList.remove("open"); exportPDFReport(); });
   root.querySelector("#fdbs-export-json").addEventListener("click", () => {
@@ -4948,6 +5050,7 @@ function render({ model, el }) {
       brainShellMat.color.set(next === "dark" ? "#b8d4ff" : "#3b69c4");
       brainShellMat.emissiveIntensity = next === "dark" ? 0.14 : 0.04;
     }
+    if (qcInspector) qcInspector.refreshIfOpen();
   });
 
   root.querySelectorAll("[data-cam]").forEach((btn) => {
@@ -5015,7 +5118,7 @@ function render({ model, el }) {
     // Smoothly glide 3D scene center to remaining open space when Controls drawer opens/closes
     const w = viewport.clientWidth || 800;
     const drawerOpen = drawerWrap.classList.contains("open");
-    const targetOff = drawerOpen ? Math.min(w * 0.28, (sidebarEl.offsetWidth || 472) * 0.5 + 8) : 0;
+    const targetOff = drawerOpen ? Math.min(w * 0.25, (sidebarEl.offsetWidth || 382) * 0.5 + 8) : 0;
     if (Math.abs(targetOff - curDrawerOffsetPx) > 0.25) {
       curDrawerOffsetPx += (targetOff - curDrawerOffsetPx) * Math.min(1, dtSec * 12);
       applyCameraCentering(curDrawerOffsetPx);

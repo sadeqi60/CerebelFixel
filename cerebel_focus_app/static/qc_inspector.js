@@ -221,7 +221,8 @@ function sliceMeshAtPlane(geometry, planeType, planeVal) {
  */
 export function createQCInspector({
   root,
-  getState, // () => { mriMeta, mriU8, patient, structEntries, leads, slicePos, setSlicePos }
+  getState, // () => { mriMeta, mriU8, patient, structEntries, leads, slicePos }
+  onSliceChange, // ({ x, y, z }) => void
 }) {
   const modal = document.createElement("div");
   modal.className = "qc-modal hidden";
@@ -230,18 +231,14 @@ export function createQCInspector({
       <div class="qc-topbar">
         <div class="qc-brand">
           <div class="qc-brand-dot"></div>
-          <div>
-            <div class="qc-brand-title">CerebelFixel Registration QC Studio</div>
-            <div class="qc-brand-sub" id="qc-subtitle">Dynamic Multi-View Co-Registration &amp; Normalization Deviation Inspector</div>
-          </div>
+          <div class="qc-brand-title">CerebelFixel Registration QC</div>
         </div>
         <div class="qc-mode-switch" id="qc-domain-switch">
           <button class="qc-seg-btn active" data-domain="coreg">1. Co-Registration QC <span class="qc-seg-tag">CT/MRI ↔ MRI</span></button>
           <button class="qc-seg-btn" data-domain="norm">2. Normalization QC <span class="qc-seg-tag">Native ↔ 7T &amp; Atlases</span></button>
         </div>
         <div class="qc-top-actions">
-          <button class="qc-btn" id="qc-export-png" title="Save high-res QC report figure as PNG">Export PNG</button>
-          <button class="qc-btn qc-btn-close" id="qc-close" title="Close QC Studio (Esc)">✕ Close</button>
+          <button class="qc-btn qc-btn-close" id="qc-close" title="Close Registration QC (Esc)">✕ Close</button>
         </div>
       </div>
 
@@ -1001,10 +998,21 @@ export function createQCInspector({
     });
   });
 
-  // Slice scrubbers
-  els.sAx.addEventListener("input", (e) => { st.iz = parseInt(e.target.value, 10); renderAll(); });
-  els.sCor.addEventListener("input", (e) => { st.iy = parseInt(e.target.value, 10); renderAll(); });
-  els.sSag.addEventListener("input", (e) => { st.ix = parseInt(e.target.value, 10); renderAll(); });
+  // Slice scrubbers (live sync back to main 3D/2D views)
+  const notifyMainSlice = () => {
+    if (!onSliceChange) return;
+    const { mriMeta } = getState();
+    const orig = mriMeta.origin || [-58, -92, -60];
+    const sp = mriMeta.spacing || [0.8, 0.8, 0.8];
+    onSliceChange({
+      x: orig[0] + st.ix * sp[0],
+      y: orig[1] + st.iy * sp[1],
+      z: orig[2] + st.iz * sp[2],
+    });
+  };
+  els.sAx.addEventListener("input", (e) => { st.iz = parseInt(e.target.value, 10); renderAll(); notifyMainSlice(); });
+  els.sCor.addEventListener("input", (e) => { st.iy = parseInt(e.target.value, 10); renderAll(); notifyMainSlice(); });
+  els.sSag.addEventListener("input", (e) => { st.ix = parseInt(e.target.value, 10); renderAll(); notifyMainSlice(); });
 
   // Interactive pointer / wheel on each slice canvas
   function canvasEventToVoxel(canvas, e) {
@@ -1028,6 +1036,7 @@ export function createQCInspector({
       else if (planeType === "cor") st.iy += delta;
       else st.ix += delta;
       renderAll();
+      notifyMainSlice();
     }, { passive: false });
 
     const applyCrosshair = (pt) => {
@@ -1035,6 +1044,7 @@ export function createQCInspector({
       else if (planeType === "cor") { st.ix = Math.round(pt.u); st.iz = Math.round(pt.m.h - 1 - pt.v); }
       else { st.iy = Math.round(pt.u); st.iz = Math.round(pt.m.h - 1 - pt.v); }
       renderAll();
+      notifyMainSlice();
     };
 
     canvas.addEventListener("pointerdown", (e) => {
@@ -1106,37 +1116,164 @@ export function createQCInspector({
   bindCanvasInteraction(els.cCor, "cor");
   bindCanvasInteraction(els.cSag, "sag");
 
-  // Export publication-ready PNG snapshot of the 3-view QC studio
-  modal.querySelector("#qc-export-png").addEventListener("click", () => {
-    const out = document.createElement("canvas");
-    const pad = 20, hdr = 64;
-    const wSum = els.cAx.width + els.cCor.width + els.cSag.width + pad * 4;
-    const hMax = Math.max(els.cAx.height, els.cCor.height, els.cSag.height) + hdr + pad * 2;
-    out.width = wSum; out.height = hMax;
-    const ctx = out.getContext("2d");
-    ctx.fillStyle = "#040b1d";
-    ctx.fillRect(0, 0, wSum, hMax);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = 'bold 20px "Helvetica Neue", Arial, sans-serif';
-    const title = st.domain === "coreg"
-      ? `CerebelFixel Co-Registration QC (${st.visMode.toUpperCase()})`
-      : `CerebelFixel Normalization QC vs MNI152 7T & Atlases (${st.visMode.toUpperCase()})`;
-    ctx.fillText(title, pad, 34);
-    ctx.fillStyle = "#93c5fd";
-    ctx.font = '14px "Helvetica Neue", Arial, sans-serif';
-    ctx.fillText(`${els.coordAx.textContent}  |  ${els.coordCor.textContent}  |  ${els.coordSag.textContent}`, pad, 54);
-    let x = pad;
-    for (const c of [els.cAx, els.cCor, els.cSag]) {
-      ctx.drawImage(c, x, hdr + pad);
-      ctx.strokeStyle = "rgba(147, 197, 253, 0.35)";
-      ctx.strokeRect(x, hdr + pad, c.width, c.height);
-      x += c.width + pad;
-    }
-    const a = document.createElement("a");
-    a.href = out.toDataURL("image/png");
-    a.download = `CerebelFixel_${st.domain}_QC_${st.visMode}.png`;
-    a.click();
-  });
+  function syncSliceFromMain() {
+    const { mriMeta, slicePos } = getState();
+    if (!slicePos) return;
+    const [nx, ny, nz] = mriMeta.shape || [146, 113, 98];
+    const orig = mriMeta.origin || [-58, -92, -60];
+    const sp = mriMeta.spacing || [0.8, 0.8, 0.8];
+    st.ix = clamp(Math.round((slicePos.x - orig[0]) / sp[0]), 0, nx - 1);
+    st.iy = clamp(Math.round((slicePos.y - orig[1]) / sp[1]), 0, ny - 1);
+    st.iz = clamp(Math.round((slicePos.z - orig[2]) / sp[2]), 0, nz - 1);
+  }
 
-  return { open, close, renderAll };
+  function refreshIfOpen() {
+    if (!st.open) return;
+    syncSliceFromMain();
+    renderAll();
+  }
+
+  function evaluateDomainSnapshot(domainKey, visOverride = "edges") {
+    const prev = {
+      domain: st.domain,
+      visMode: st.visMode,
+      zoom: st.zoom,
+      showAtlas: st.showAtlas,
+      showLeads: st.showLeads,
+      showWarp: st.showWarp,
+      ix: st.ix, iy: st.iy, iz: st.iz,
+    };
+    syncSliceFromMain();
+    st.domain = domainKey;
+    st.visMode = visOverride;
+    st.zoom = 1.0;
+    st.showAtlas = domainKey === "norm";
+    st.showLeads = true;
+    const vols = getVolumes();
+    const { nx, ny, nz, orig, sp } = vols;
+    st.ix = clamp(st.ix, 0, nx - 1);
+    st.iy = clamp(st.iy, 0, ny - 1);
+    st.iz = clamp(st.iz, 0, nz - 1);
+
+    const hasData = Boolean(vols.volA && vols.volB);
+    let images = null;
+    if (hasData) {
+      const cA = document.createElement("canvas");
+      const cC = document.createElement("canvas");
+      const cS = document.createElement("canvas");
+      renderPlane(cA, "ax", vols);
+      renderPlane(cC, "cor", vols);
+      renderPlane(cS, "sag", vols);
+      images = {
+        ax: cA.toDataURL("image/png"),
+        cor: cC.toDataURL("image/png"),
+        sag: cS.toDataURL("image/png"),
+        wAx: cA.width, hAx: cA.height,
+        wCor: cC.width, hCor: cC.height,
+        wSag: cS.width, hSag: cS.height,
+      };
+    }
+
+    const mArr = hasData ? [st.lastMetrics.ax, st.lastMetrics.cor, st.lastMetrics.sag].filter((m) => m && m.valid) : [];
+    const meanEdgeDevMm = mArr.length ? Number((mArr.reduce((s, m) => s + m.meanDevMm, 0) / mArr.length).toFixed(2)) : null;
+    const hd95Mm = mArr.length ? Number(Math.max(...mArr.map((m) => m.hd95Mm)).toFixed(2)) : null;
+    const edgeOverlapPct = mArr.length ? Number((mArr.reduce((s, m) => s + m.edgeOverlapPct, 0) / mArr.length).toFixed(1)) : null;
+    const ncc = mArr.length ? Number((mArr.reduce((s, m) => s + m.ncc, 0) / mArr.length).toFixed(3)) : null;
+    const status = !mArr.length ? "NO_DATA" : meanEdgeDevMm <= 2.0 ? "PASS" : meanEdgeDevMm <= 3.2 ? "REVIEW" : "CHECK";
+
+    const { patient } = getState();
+    const resObj = domainKey === "coreg" ? patient.coregRes : patient.normRes;
+    const metrics = {
+      domain: domainKey,
+      available: hasData,
+      status,
+      labelA: vols.labelA,
+      labelB: vols.labelB,
+      posMm: [
+        Number((orig[0] + st.ix * sp[0]).toFixed(1)),
+        Number((orig[1] + st.iy * sp[1]).toFixed(1)),
+        Number((orig[2] + st.iz * sp[2]).toFixed(1)),
+      ],
+      meanEdgeDevMm,
+      hd95Mm,
+      edgeOverlapPct,
+      ncc,
+      pipelineEngine: resObj?.engine || null,
+      nmiBefore: resObj?.nmiBefore ?? null,
+      nmiAfter: resObj?.nmiAfter ?? null,
+      warpMeanDispMm: domainKey === "norm" ? (resObj?.synthStats?.meanSubcortexDispMm ?? null) : null,
+      warpMaxDispMm: domainKey === "norm" ? (resObj?.synthStats?.maxDispMm ?? null) : null,
+    };
+
+    // Restore live UI state
+    Object.assign(st, prev);
+    if (st.open) renderAll();
+    return { metrics, images };
+  }
+
+  function getQCMetrics() {
+    const coreg = evaluateDomainSnapshot("coreg", "edges").metrics;
+    const norm = evaluateDomainSnapshot("norm", "edges").metrics;
+    return { coreg, norm };
+  }
+
+  function captureQCFigures() {
+    const coreg = evaluateDomainSnapshot("coreg", "edges");
+    const norm = evaluateDomainSnapshot("norm", "edges");
+    return { coreg, norm };
+  }
+
+  function buildQCSvg() {
+    const { coreg, norm } = captureQCFigures();
+    const isLight = root.dataset.theme === "light";
+    const bg = isLight ? "#f4f7fc" : "#040b1d";
+    const cardBg = isLight ? "#ffffff" : "#0b1633";
+    const stroke = isLight ? "#cbd5e1" : "#253a6b";
+    const txt = isLight ? "#0f172a" : "#f1f5f9";
+    const muted = isLight ? "#475569" : "#93c5fd";
+    const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+    const renderSection = (title, snap, y0) => {
+      const m = snap.metrics;
+      const badgeCol = m.status === "PASS" ? "#16a34a" : m.status === "REVIEW" ? "#d97706" : "#dc2626";
+      const kpi = m.available
+        ? `Status: ${m.status}  |  Mean Edge Dev: ${m.meanEdgeDevMm} mm  |  HD95: ${m.hd95Mm} mm  |  <=2mm: ${m.edgeOverlapPct}%  |  NCC: ${m.ncc}  |  NMI: ${m.nmiBefore ?? "-"} -> ${m.nmiAfter ?? "-"}`
+        : "No paired patient volume loaded for this QC stage.";
+      let body = `
+        <rect x="24" y="${y0}" width="1152" height="310" rx="14" fill="${cardBg}" stroke="${stroke}" stroke-width="1.2"/>
+        <text x="44" y="${y0 + 30}" fill="${txt}" font-size="16" font-weight="700">${esc(title)}</text>
+        <rect x="990" y="${y0 + 12}" width="164" height="24" rx="12" fill="${badgeCol}" opacity="0.2" stroke="${badgeCol}"/>
+        <text x="1072" y="${y0 + 28}" fill="${badgeCol}" font-size="12" font-weight="700" text-anchor="middle">${esc(m.status)}</text>
+        <text x="44" y="${y0 + 52}" fill="${muted}" font-size="12">${esc(kpi)}</text>
+      `;
+      if (snap.images) {
+        const imgs = [
+          { lbl: `Axial z = ${m.posMm[2]} mm`, url: snap.images.ax, x: 44 },
+          { lbl: `Coronal y = ${m.posMm[1]} mm`, url: snap.images.cor, x: 418 },
+          { lbl: `Sagittal x = ${m.posMm[0]} mm`, url: snap.images.sag, x: 792 },
+        ];
+        for (const im of imgs) {
+          body += `
+            <rect x="${im.x}" y="${y0 + 66}" width="356" height="214" rx="8" fill="#020611" stroke="${stroke}"/>
+            <image href="${im.url}" x="${im.x + 2}" y="${y0 + 68}" width="352" height="210" preserveAspectRatio="xMidYMid meet"/>
+            <text x="${im.x + 178}" y="${y0 + 298}" fill="${muted}" font-size="11.5" font-weight="600" text-anchor="middle">${esc(im.lbl)}</text>
+          `;
+        }
+      }
+      return body;
+    };
+
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="750" viewBox="0 0 1200 750" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+  <rect width="1200" height="750" fill="${bg}"/>
+  <rect width="1200" height="64" fill="#0021A5"/>
+  <rect y="64" width="1200" height="4" fill="#FA4616"/>
+  <text x="28" y="40" fill="#ffffff" font-family="Newsreader, Georgia, serif" font-size="26" font-weight="700">CerebelFixel Registration QC</text>
+  <text x="1172" y="40" fill="#dbeafe" font-size="12" text-anchor="end">Cyan = Reference Edges  |  Orange = Moving Edges  |  White = Aligned</text>
+  ${renderSection("1. Co-Registration QC (Post-op CT/MRI vs Pre-op MRI)", coreg, 88)}
+  ${renderSection("2. Normalization QC (Warped Native MRI/CT vs MNI152 7T & Atlases)", norm, 418)}
+</svg>`;
+  }
+
+  return { open, close, renderAll, refreshIfOpen, getQCMetrics, captureQCFigures, buildQCSvg };
 }
