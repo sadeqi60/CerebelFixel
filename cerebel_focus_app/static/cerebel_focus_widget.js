@@ -3763,12 +3763,29 @@ function render({ model, el }) {
       doc.text(`${secNum++}. Infratentorial Native-to-MNI Pipeline, Co-Registration & Orientation QC`, 14, y2);
       y2 += 5.5;
 
+      const pdfAscii = (s) => String(s ?? "")
+        .replace(/\u0394\u0304/g, "meanDisp")
+        .replace(/\u0394/g, "d")
+        .replace(/\u00B3/g, "^3")
+        .replace(/\u00B2/g, "^2")
+        .replace(/\u2192/g, "->")
+        .replace(/\u2212/g, "-")
+        .replace(/\u2014/g, "-")
+        .replace(/\u2013/g, "-")
+        .replace(/\u00B1/g, "+/-")
+        .replace(/\u00D7/g, "x")
+        .replace(/\u00B0/g, " deg")
+        .replace(/\u00B7/g, "|")
+        .replace(/\u03BC/g, "u")
+        .replace(/[^\x20-\x7E]/g, "");
+
       const qcLines = [];
       if (patient.mriVol) qcLines.push(["Pre-op MRI", `${patient.mriVol.name}  |  Shape: ${patient.mriVol.shape.join("x")}  |  Voxel: ${patient.mriVol.spacing.map((v) => v.toFixed(2)).join("x")} mm`]);
       if (patient.ctVol) qcLines.push([`Post-op ${patient.postopModality.toUpperCase()}`, `${patient.ctVol.name}  |  Shape: ${patient.ctVol.shape.join("x")}  |  Voxel: ${patient.ctVol.spacing.map((v) => v.toFixed(2)).join("x")} mm`]);
       if (patient.coregRes) {
         const cr = patient.coregRes, p = cr.params || {};
-        qcLines.push(["6-DOF Co-Reg", `NMI: ${cr.nmiBefore} -> ${cr.nmiAfter} (${cr.elapsedMs} ms)  |  t=(${(p.tx || 0).toFixed(1)}, ${(p.ty || 0).toFixed(1)}, ${(p.tz || 0).toFixed(1)}) mm  |  r=(${(p.rx || 0).toFixed(1)}, ${(p.ry || 0).toFixed(1)}, ${(p.rz || 0).toFixed(1)}) deg`]);
+        const crEng = cr.engine ? `${cr.engine}  |  ` : "";
+        qcLines.push(["Co-Registration", `${crEng}NMI: ${cr.nmiBefore} -> ${cr.nmiAfter} (${cr.elapsedMs} ms)  |  t=(${(p.tx || 0).toFixed(1)}, ${(p.ty || 0).toFixed(1)}, ${(p.tz || 0).toFixed(1)}) mm  |  r=(${(p.rx || 0).toFixed(1)}, ${(p.ry || 0).toFixed(1)}, ${(p.rz || 0).toFixed(1)}) deg`]);
       }
       if (patient.normRes) {
         const nr = patient.normRes, p = nr.params || {};
@@ -3776,7 +3793,8 @@ function render({ model, el }) {
         qcLines.push(["Affine Params", `t=(${(p.tx || 0).toFixed(1)}, ${(p.ty || 0).toFixed(1)}, ${(p.tz || 0).toFixed(1)}) mm  |  r=(${(p.rx || 0).toFixed(1)}, ${(p.ry || 0).toFixed(1)}, ${(p.rz || 0).toFixed(1)}) deg  |  s=(${(p.sx || 1).toFixed(3)}, ${(p.sy || 1).toFixed(3)}, ${(p.sz || 1).toFixed(3)})`]);
         if (nr.synthStats) {
           const sm = nr.synthStats;
-          qcLines.push(["SynthMorph FP16", `EP: ${sm.epUsed}  |  Grid: ${sm.gridSize}^3 @ 2 mm (Cerebellar Center)  |  Mean Disp: ${sm.meanSubcortexDispMm} mm  |  Max: ${sm.maxDispMm} mm`]);
+          const warpLbl = String(nr.engine || "").includes("SynthMorph") ? "SynthMorph FP16" : "Nonlinear Warp";
+          qcLines.push([warpLbl, `EP: ${sm.epUsed}  |  Grid: ${sm.gridSize}^3 @ 2 mm (Cerebellar Center)  |  Mean Disp: ${sm.meanSubcortexDispMm} mm  |  Max: ${sm.maxDispMm} mm`]);
         }
       }
       const wn = patient.warpNudge;
@@ -3802,10 +3820,11 @@ function render({ model, el }) {
         qcLines.push([`Orient (${side === "left" ? "L" : "R"})`, `${mLabel}: phi=${or.angleDeg >= 0 ? "+" : ""}${or.angleDeg} deg${unc} | Polar=${or.polarAngleDeg} deg (${or.polarQuality}) | Conf=${or.confidence}%${note}`]);
       }
 
-      // Pre-wrap every QC row cleanly across multiple lines so Cerebellar Norm & long fields never overflow the box
+      // Sanitize Unicode to WinAnsi ASCII and pre-wrap every QC row cleanly across multiple lines
+      // so jsPDF helvetica never enters UTF-16BE wide-spaced mode or overflows the box.
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8.1);
-      const wrappedQc = qcLines.map(([k, v]) => [k, doc.splitTextToSize(String(v), 142)]);
+      const wrappedQc = qcLines.map(([k, v]) => [pdfAscii(k), doc.splitTextToSize(pdfAscii(v), 142)]);
       const lineStep = 4.4;
       const rowGap = 1.2;
       const totalQcH = wrappedQc.reduce((acc, [, lns]) => acc + lns.length * lineStep + rowGap, 0);
