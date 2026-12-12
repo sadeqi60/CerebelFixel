@@ -305,6 +305,10 @@ function render({ model, el }) {
   let atlasOpacity = 0.52;
   let tractsMode = "activated";
   let activeGroups = new Set();
+  let visibleTractIds = new Set();
+  let selectedTractGroupFilter = "all";
+  let activatedTractsOnlyOnLoad = true;
+  let tractFilterStatus = "";
   let visibleStructCodes = new Set(CLINICAL_PRESETS["Ataxia — Dentate Nucleus (Bilateral)"].structures);
   let selectedAtlasFilter = "all";
   let contactRoisOnlyOnLoad = true;
@@ -335,9 +339,7 @@ function render({ model, el }) {
         </div>
       </div>
       <div class="fdbs-toolbar">
-        <button class="fdbs-btn" id="fdbs-toggle-2d" title="Toggle 2D Tri-Planar 7T Ex Vivo MRI">7T Slices</button>
         <button class="fdbs-btn fdbs-btn-qc" id="fdbs-open-qc" title="Open CerebelFixel Registration QC">Registration QC</button>
-        <button class="fdbs-btn active" id="fdbs-toggle-fx" title="Toggle Dynamic Neural Signal Effects">Signal FX</button>
         <div class="fdbs-export-wrap" id="fdbs-export-wrap">
           <button class="fdbs-btn" id="fdbs-export-trigger" title="Export Atlas SVG, Scene PNG, QC SVG, CSV, JSON, Full PDF, or ZIP">Export ▾</button>
           <div class="fdbs-export-menu" id="fdbs-export-menu">
@@ -388,7 +390,9 @@ function render({ model, el }) {
               <button class="fdbs-hud-chip" id="fdbs-3d-ax">3D Ax</button>
               <button class="fdbs-hud-chip" id="fdbs-3d-cor">3D Cor</button>
               <button class="fdbs-hud-chip" id="fdbs-3d-sag">3D Sag</button>
+              <button class="fdbs-hud-chip" id="fdbs-toggle-2d" title="Toggle 2D Tri-Planar 7T Ex Vivo MRI">7T Slices</button>
               <span class="fdbs-hud-sep"></span>
+              <button class="fdbs-hud-chip active" id="fdbs-toggle-fx" title="Toggle Dynamic Neural Signal Effects">Signal FX</button>
               <button class="fdbs-hud-chip active" id="fdbs-brain-toggle" title="Toggle Translucent Whole-Brain Surface">Brain Shell</button>
               <button class="fdbs-hud-chip" id="fdbs-annotate-mode" title="Click any nucleus or lead (or Alt+Click) to add a glassy editable annotation">Annotate</button>
               <button class="fdbs-hud-chip" id="fdbs-drag-mode" title="Click a lead to show Tip &amp; Entry trajectory handles">Adjust Lead</button>
@@ -1633,7 +1637,7 @@ function render({ model, el }) {
     const tractHits = [];
     for (const te of tractEntries) {
       const t = te.meta;
-      const inGroup = activeGroups.has(t.group) && visibleHemi[t.hemi];
+      const inGroup = visibleTractIds.has(t.id) && (visibleHemi[t.hemi] !== false);
       let bboxHit = false;
       for (const v of lobes) {
         const dx = Math.max(t.bbox[0][0] - v.center[0], 0, v.center[0] - t.bbox[1][0]);
@@ -2912,26 +2916,112 @@ function render({ model, el }) {
 
     } else if (activeTab === "connectomics") {
       const allGroups = [...new Set(tractsMeta.map((t) => t.group))];
-      const modeCard = document.createElement("div");
-      modeCard.className = "fdbs-card";
-      modeCard.innerHTML = `
-        <div class="fdbs-card-title"><span>Connectomic Fiber Filtering</span><span>154 Tracts</span></div>
-        <div class="fdbs-row">
-          <button class="fdbs-btn ${tractsMode === "activated" ? "active" : ""}" id="tm-act" style="flex:1;">Activated Only</button>
-          <button class="fdbs-btn ${tractsMode === "all" ? "active" : ""}" id="tm-all" style="flex:1;">All Selected</button>
+      const actCountById = Object.fromEntries(tractEntries.map((te) => [te.meta.id, te.activatedCount || 0]));
+      const actPctById = Object.fromEntries(tractEntries.map((te) => [te.meta.id, te.activatedPct || 0]));
+
+      const optCard = document.createElement("div");
+      optCard.className = "fdbs-card";
+      optCard.innerHTML = `
+        <div class="fdbs-card-title"><span>Connectomic Fiber Filtering</span><span>${tractsMeta.length} Tracts</span></div>
+        <div class="fdbs-row" style="gap:6px;">
+          <button class="fdbs-btn ${tractsMode === "activated" ? "active" : ""}" id="tm-act" style="flex:1;font-size:12px;">Activated Only</button>
+          <button class="fdbs-btn ${tractsMode === "all" ? "active" : ""}" id="tm-all" style="flex:1;font-size:12px;">All Selected</button>
         </div>
-        <div class="fdbs-list" style="max-height:175px;">
+        <div class="fdbs-row" style="padding-top:2px;">
+          <label class="fdbs-item-check"><input type="checkbox" id="th-lh" ${visibleHemi.lh ? "checked" : ""}/> Left</label>
+          <label class="fdbs-item-check"><input type="checkbox" id="th-rh" ${visibleHemi.rh ? "checked" : ""}/> Right</label>
+          <label class="fdbs-item-check"><input type="checkbox" id="th-mid" ${visibleHemi.midline ? "checked" : ""}/> Vermis / Mid</label>
+        </div>
+        <label class="fdbs-item-check" title="When toggling a pathway group, automatically show only tracts intersecting the active VTA">
+          <input type="checkbox" id="fdbs-act-tracts-only" ${activatedTractsOnlyOnLoad ? "checked" : ""}/>
+          <span>Auto-show only tracts intersecting active VTA</span>
+        </label>
+        <div class="fdbs-row" style="gap:6px;">
+          <button class="fdbs-btn active" id="fdbs-filter-act-tracts" style="flex:1;font-size:12px;">Show Activated Tracts</button>
+          <button class="fdbs-btn" id="fdbs-show-all-tracts" style="font-size:12px;">Show All</button>
+        </div>
+        ${tractFilterStatus ? `<div class="fdbs-log" style="font-size:11.5px;">${tractFilterStatus}</div>` : ""}
+      `;
+      tabBody.appendChild(optCard);
+
+      // Pathway Group Quick Toggle Card (identical behavior to Cerebellar Atlases card)
+      const groupCard = document.createElement("div");
+      groupCard.className = "fdbs-card";
+      groupCard.innerHTML = `
+        <div class="fdbs-card-title"><span>Pathway Groups (${allGroups.length})</span></div>
+        <div style="display:flex;flex-direction:column;gap:5px;">
           ${allGroups.map((g) => {
-            const sample = tractsMeta.find((t) => t.group === g);
-            return `<label class="fdbs-item-check">
-              <input type="checkbox" data-grp="${g}" ${activeGroups.has(g) ? "checked" : ""}/>
-              <span class="fdbs-dot" style="background:${sample?.color || "#FA4616"}"></span>
-              <span>${g}</span>
-            </label>`;
+            const grpTracts = tractsMeta.filter((t) => t.group === g);
+            const visCnt = grpTracts.filter((t) => visibleTractIds.has(t.id)).length;
+            const sample = grpTracts[0];
+            return `
+              <div class="fdbs-row" style="gap:6px;">
+                <button class="fdbs-btn ${visCnt > 0 ? "active" : ""}" data-tract-grp-toggle="${g}" style="flex:1;justify-content:space-between;display:flex;align-items:center;font-size:12px;">
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><span class="fdbs-dot" style="display:inline-block;background:${sample?.color || "#FA4616"};margin-right:6px;"></span>${g}</span>
+                  <span style="opacity:0.85;font-size:11px;flex-shrink:0;margin-left:6px;">${visCnt}/${grpTracts.length}</span>
+                </button>
+                <button class="fdbs-btn ${selectedTractGroupFilter === g ? "active" : ""}" data-tract-grp-filter="${g}" title="Filter tract list" style="padding:5px 8px;font-size:11px;">Filter</button>
+              </div>
+            `;
           }).join("")}
         </div>
       `;
-      tabBody.appendChild(modeCard);
+      tabBody.appendChild(groupCard);
+
+      // Searchable Individual Tracts List Card (identical behavior to Cerebellar Structures card)
+      const listCard = document.createElement("div");
+      listCard.className = "fdbs-card";
+      listCard.innerHTML = `
+        <div class="fdbs-card-title"><span>Tracts ${selectedTractGroupFilter !== "all" ? `(${selectedTractGroupFilter})` : ""}</span><div style="display:flex;gap:4px;">${selectedTractGroupFilter !== "all" ? `<button class="fdbs-btn" id="fdbs-t-filter-all" style="padding:2px 8px;font-size:10.5px;">All</button>` : ""}<button class="fdbs-btn" id="fdbs-t-clear-all" style="padding:2px 8px;font-size:10.5px;">Clear</button></div></div>
+        <input type="text" class="fdbs-search" id="fdbs-t-search" placeholder="Search dDRTT, SCP, MCP, CST, Dentate..."/>
+        <div class="fdbs-list" id="fdbs-tract-list" style="max-height:240px;"></div>
+      `;
+      tabBody.appendChild(listCard);
+
+      const tractListEl = listCard.querySelector("#fdbs-tract-list");
+      const sortedTracts = [...tractsMeta].sort((a, b) => (actPctById[b.id] || 0) - (actPctById[a.id] || 0) || a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
+
+      const syncActiveGroupsFromIds = () => {
+        activeGroups.clear();
+        for (const t of tractsMeta) {
+          if (visibleTractIds.has(t.id)) activeGroups.add(t.group);
+        }
+      };
+
+      const applyTractVis = () => {
+        syncActiveGroupsFromIds();
+        computeLocalizationAndConnectomics(false);
+        if (qcInspector) qcInspector.refreshIfOpen();
+      };
+
+      const renderTractList = (q = "") => {
+        const ql = q.trim().toLowerCase();
+        const baseList = selectedTractGroupFilter === "all" ? sortedTracts : sortedTracts.filter((t) => t.group === selectedTractGroupFilter);
+        const filtered = ql
+          ? baseList.filter((t) => t.name.toLowerCase().includes(ql) || t.group.toLowerCase().includes(ql) || (t.hemi || "").toLowerCase().includes(ql))
+          : baseList;
+        tractListEl.innerHTML = filtered.map((t) => {
+          const pct = actPctById[t.id] || 0;
+          return `
+            <label class="fdbs-item-check">
+              <input type="checkbox" data-tid="${t.id}" ${visibleTractIds.has(t.id) ? "checked" : ""}/>
+              <span class="fdbs-dot" style="background:${t.color || "#FA4616"}"></span>
+              <span class="fdbs-export-tag" style="font-size:9.5px;padding:1px 4px;">${(t.hemi || "").toUpperCase()}</span>
+              <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.name}</span>
+              ${pct > 0 ? `<span class="fdbs-math" style="font-size:11px;color:#4ade80;flex-shrink:0;">${pct}%</span>` : ""}
+            </label>
+          `;
+        }).join("");
+        tractListEl.querySelectorAll("[data-tid]").forEach((cb) => {
+          cb.addEventListener("change", () => {
+            if (cb.checked) visibleTractIds.add(cb.dataset.tid);
+            else visibleTractIds.delete(cb.dataset.tid);
+            applyTractVis();
+            renderSidebar();
+          });
+        });
+      };
+      renderTractList();
 
       const hitsCard = document.createElement("div");
       hitsCard.className = "fdbs-card";
@@ -2941,12 +3031,9 @@ function render({ model, el }) {
       `;
       tabBody.appendChild(hitsCard);
       const hitsList = hitsCard.querySelector("#fdbs-tr-hits");
-
-      const fillHits = () => {
-        if (lastTractHits.length === 0) {
-          hitsList.innerHTML = `<div style="font-size:12px;color:var(--muted);">No FOCUS connectome fibers intersect active VTA.</div>`;
-          return;
-        }
+      if (lastTractHits.length === 0) {
+        hitsList.innerHTML = `<div style="font-size:12px;color:var(--muted);">No connectome fibers intersect active VTA.</div>`;
+      } else {
         hitsList.innerHTML = lastTractHits.slice(0, 16).map((h) => `
           <div class="fdbs-bar-item">
             <div class="fdbs-bar-head">
@@ -2959,18 +3046,70 @@ function render({ model, el }) {
             <div class="fdbs-bar-track"><div class="fdbs-bar-fill" style="width:${h.activatedPct}%;background:${h.color}"></div></div>
           </div>
         `).join("");
-      };
-      fillHits();
+      }
 
-      modeCard.querySelector("#tm-act").addEventListener("click", () => { tractsMode = "activated"; computeLocalizationAndConnectomics(false); renderSidebar(); });
-      modeCard.querySelector("#tm-all").addEventListener("click", () => { tractsMode = "all"; computeLocalizationAndConnectomics(false); renderSidebar(); });
-      modeCard.querySelectorAll("[data-grp]").forEach((cb) => {
-        cb.addEventListener("change", () => {
-          if (cb.checked) activeGroups.add(cb.dataset.grp);
-          else activeGroups.delete(cb.dataset.grp);
-          computeLocalizationAndConnectomics(false);
-          fillHits();
+      optCard.querySelector("#tm-act").addEventListener("click", () => { tractsMode = "activated"; applyTractVis(); renderSidebar(); });
+      optCard.querySelector("#tm-all").addEventListener("click", () => { tractsMode = "all"; applyTractVis(); renderSidebar(); });
+      optCard.querySelector("#fdbs-act-tracts-only").addEventListener("change", (e) => { activatedTractsOnlyOnLoad = e.target.checked; });
+      optCard.querySelector("#fdbs-filter-act-tracts").addEventListener("click", () => {
+        visibleTractIds.clear();
+        for (const te of tractEntries) {
+          if ((te.activatedCount || 0) > 0) visibleTractIds.add(te.meta.id);
+        }
+        tractFilterStatus = `Filtered all groups: showing <b>${visibleTractIds.size}</b> VTA-activated tracts.`;
+        applyTractVis();
+        renderSidebar();
+      });
+      optCard.querySelector("#fdbs-show-all-tracts").addEventListener("click", () => {
+        for (const t of tractsMeta) visibleTractIds.add(t.id);
+        tractFilterStatus = `Showing all <b>${tractsMeta.length}</b> tracts.`;
+        applyTractVis();
+        renderSidebar();
+      });
+      ["lh", "rh", "midline"].forEach((h) => {
+        optCard.querySelector(`#th-${h === "midline" ? "mid" : h}`).addEventListener("change", (e) => {
+          visibleHemi[h] = e.target.checked;
+          for (const en of structEntries) en.mesh.visible = visibleStructCodes.has(en.meta.code) && visibleHemi[en.meta.hemi];
+          applyTractVis();
         });
+      });
+
+      groupCard.querySelectorAll("[data-tract-grp-toggle]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const grp = btn.dataset.tractGrpToggle;
+          const grpTracts = tractsMeta.filter((t) => t.group === grp);
+          const anyOn = grpTracts.some((t) => visibleTractIds.has(t.id));
+          if (anyOn) {
+            grpTracts.forEach((t) => visibleTractIds.delete(t.id));
+            tractFilterStatus = `Hidden all tracts in <b>${grp}</b>.`;
+          } else if (activatedTractsOnlyOnLoad) {
+            let hits = 0;
+            grpTracts.forEach((t) => {
+              if ((actCountById[t.id] || 0) > 0) { visibleTractIds.add(t.id); hits++; }
+            });
+            tractFilterStatus = `<b>${grp}</b>: showing <b>${hits}</b> / ${grpTracts.length} VTA-activated tracts.`;
+          } else {
+            grpTracts.forEach((t) => visibleTractIds.add(t.id));
+            tractFilterStatus = `<b>${grp}</b>: showing all ${grpTracts.length} tracts.`;
+          }
+          applyTractVis();
+          renderSidebar();
+        });
+      });
+      groupCard.querySelectorAll("[data-tract-grp-filter]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          selectedTractGroupFilter = selectedTractGroupFilter === btn.dataset.tractGrpFilter ? "all" : btn.dataset.tractGrpFilter;
+          renderSidebar();
+        });
+      });
+      const tfAllBtn = listCard.querySelector("#fdbs-t-filter-all");
+      if (tfAllBtn) tfAllBtn.addEventListener("click", () => { selectedTractGroupFilter = "all"; renderSidebar(); });
+      listCard.querySelector("#fdbs-t-search").addEventListener("input", (e) => renderTractList(e.target.value));
+      listCard.querySelector("#fdbs-t-clear-all").addEventListener("click", () => {
+        visibleTractIds.clear();
+        tractFilterStatus = "Cleared all visible tracts.";
+        applyTractVis();
+        renderSidebar();
       });
 
     } else if (activeTab === "atlas") {
@@ -4523,6 +4662,9 @@ function render({ model, el }) {
     leads.forEach(normalizeActiveContacts);
     activeLeadIdx = 0;
     activeGroups = new Set();
+    visibleTractIds = new Set();
+    selectedTractGroupFilter = "all";
+    tractFilterStatus = "";
     visibleStructCodes = new Set(p.structures);
     for (const e of structEntries) e.mesh.visible = visibleStructCodes.has(e.meta.code) && visibleHemi[e.meta.hemi];
     const c = getActiveLeadCentroid(leads[0]);
@@ -4804,7 +4946,13 @@ function render({ model, el }) {
         if (s.view.mriContrast) mriContrast = { ...s.view.mriContrast };
         if (typeof s.view.atlasOpacity === "number") atlasOpacity = s.view.atlasOpacity;
         if (s.view.tractsMode) tractsMode = s.view.tractsMode;
-        if (Array.isArray(s.view.activeGroups)) activeGroups = new Set(s.view.activeGroups);
+        if (Array.isArray(s.view.visibleTractIds)) {
+          visibleTractIds = new Set(s.view.visibleTractIds);
+          activeGroups = new Set(tractsMeta.filter((t) => visibleTractIds.has(t.id)).map((t) => t.group));
+        } else if (Array.isArray(s.view.activeGroups)) {
+          activeGroups = new Set(s.view.activeGroups);
+          visibleTractIds = new Set(tractsMeta.filter((t) => activeGroups.has(t.group)).map((t) => t.id));
+        }
         if (s.view.visibleHemi) visibleHemi = { ...s.view.visibleHemi };
         if (Array.isArray(s.view.visibleStructCodes)) {
           visibleStructCodes = new Set(s.view.visibleStructCodes);
@@ -4985,6 +5133,9 @@ function render({ model, el }) {
     leads.forEach(normalizeActiveContacts);
     activeLeadIdx = 0;
     activeGroups = new Set();
+    visibleTractIds = new Set();
+    selectedTractGroupFilter = "all";
+    tractFilterStatus = "";
     visibleStructCodes = new Set(p.structures);
     for (const e of structEntries) e.mesh.visible = visibleStructCodes.has(e.meta.code) && visibleHemi[e.meta.hemi];
     const c = getActiveLeadCentroid(leads[0]);
