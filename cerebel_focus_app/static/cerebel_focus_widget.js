@@ -366,28 +366,6 @@ function render({ model, el }) {
     <div class="fdbs-main">
       <div class="fdbs-stage-col">
         <div class="fdbs-viewport" id="fdbs-viewport">
-          <div class="fdbs-hud-dock" id="fdbs-hud-dock">
-            <button class="fdbs-pill-trigger" id="fdbs-hud-trigger" title="Hover or click to expand View & Lead Tools">
-              <span class="fdbs-pill-dot"></span> View &amp; Tools
-            </button>
-            <div class="fdbs-hud-panel" id="fdbs-hud-panel">
-              <button class="fdbs-hud-chip" data-cam="ant">Ant</button>
-              <button class="fdbs-hud-chip" data-cam="post">Post</button>
-              <button class="fdbs-hud-chip" data-cam="left">Left</button>
-              <button class="fdbs-hud-chip" data-cam="right">Right</button>
-              <button class="fdbs-hud-chip" data-cam="sup">Sup</button>
-              <button class="fdbs-hud-chip" data-cam="focus">Focus Lead</button>
-              <span class="fdbs-hud-sep"></span>
-              <button class="fdbs-hud-chip" id="fdbs-3d-ax">3D Ax</button>
-              <button class="fdbs-hud-chip" id="fdbs-3d-cor">3D Cor</button>
-              <button class="fdbs-hud-chip" id="fdbs-3d-sag">3D Sag</button>
-              <span class="fdbs-hud-sep"></span>
-              <button class="fdbs-hud-chip active" id="fdbs-brain-toggle" title="Toggle Translucent Whole-Brain Surface">Brain Shell</button>
-              <button class="fdbs-hud-chip" id="fdbs-annotate-mode" title="Click any nucleus or lead (or Alt+Click) to add a glassy editable annotation">Annotate</button>
-              <button class="fdbs-hud-chip" id="fdbs-drag-mode" title="Click a lead to show Tip & Entry trajectory handles">Adjust Lead</button>
-            </div>
-          </div>
-
           <div class="fdbs-ann-layer" id="fdbs-ann-layer">
             <svg class="fdbs-ann-svg" id="fdbs-ann-svg"></svg>
           </div>
@@ -411,8 +389,22 @@ function render({ model, el }) {
             </button>
             <div class="fdbs-sidebar" id="fdbs-sidebar">
               <div class="fdbs-drawer-head">
-                <span>CerebelFixel · Inspector</span>
+                <span>CerebelFixel · Controls</span>
                 <button class="fdbs-btn" id="fdbs-pin-drawer" style="padding:3px 10px;font-size:12px;">Pin</button>
+              </div>
+              <div class="fdbs-drawer-tools" id="fdbs-drawer-tools">
+                <button class="fdbs-hud-chip" data-cam="ant">Ant</button>
+                <button class="fdbs-hud-chip" data-cam="post">Post</button>
+                <button class="fdbs-hud-chip" data-cam="left">Left</button>
+                <button class="fdbs-hud-chip" data-cam="right">Right</button>
+                <button class="fdbs-hud-chip" data-cam="sup">Sup</button>
+                <button class="fdbs-hud-chip" data-cam="focus">Focus</button>
+                <button class="fdbs-hud-chip" id="fdbs-3d-ax">3D Ax</button>
+                <button class="fdbs-hud-chip" id="fdbs-3d-cor">3D Cor</button>
+                <button class="fdbs-hud-chip" id="fdbs-3d-sag">3D Sag</button>
+                <button class="fdbs-hud-chip active" id="fdbs-brain-toggle" title="Toggle Translucent Whole-Brain Surface">Brain Shell</button>
+                <button class="fdbs-hud-chip" id="fdbs-annotate-mode" title="Click any nucleus or lead (or Alt+Click) to add a glassy editable annotation">Annotate</button>
+                <button class="fdbs-hud-chip" id="fdbs-drag-mode" title="Click a lead to show Tip & Entry trajectory handles">Adjust Lead</button>
               </div>
               <div class="fdbs-tabs">
                 <button class="fdbs-tab active" data-tab="patient">Patient</button>
@@ -1849,61 +1841,61 @@ function render({ model, el }) {
         ${(patient.compareCoregResults?.length || patient.compareResults?.length) ? `
         <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;font-size:10.5px;">
           ${patient.compareCoregResults?.length && patient.compareResults?.length ? `
-            <button class="fdbs-btn active" id="p-apply-best-pair" style="width:100%;font-size:11px;">★ Apply Best Pair (${patient.compareCoregResults[0].label} + ${patient.compareResults[0].label})</button>
+            <button class="fdbs-btn active" id="p-apply-best-pair" style="width:100%;font-size:11px;background:linear-gradient(135deg,rgba(16,185,129,0.28),rgba(56,189,248,0.26));border-color:rgba(74,222,128,0.6);">Apply Recommended Pair (${patient.compareCoregResults[0].label} + ${patient.compareResults[0].label})</button>
           ` : ""}
           ${patient.compareCoregResults?.length ? `
-          <div style="border:1px solid rgba(148,163,184,0.22);border-radius:8px;overflow:hidden;">
-            <div style="padding:5px 8px;background:rgba(15,23,42,0.75);font-weight:700;display:flex;justify-content:space-between;align-items:center;">
+          <div style="border:1px solid rgba(148,163,184,0.24);border-radius:10px;overflow:hidden;background:rgba(10,22,52,0.38);">
+            <div style="padding:5px 8px;background:rgba(15,23,42,0.68);font-weight:700;display:flex;justify-content:space-between;align-items:center;white-space:nowrap;">
               <span>1. Co-Registration (${patient.postopModality.toUpperCase()} → MRI)</span>
-              <span style="color:#38bdf8;font-weight:600;">Ranked by NMI</span>
+              <span style="color:#38bdf8;font-weight:600;font-size:10px;">Ranked by NMI</span>
             </div>
             <table style="width:100%;border-collapse:collapse;text-align:left;">
               <thead>
                 <tr style="border-bottom:1px solid rgba(148,163,184,0.2);color:var(--muted);">
-                  <th style="padding:4px 6px;">Co-Reg Engine</th>
-                  <th style="padding:4px 4px;text-align:right;">NMI</th>
-                  <th style="padding:4px 4px;text-align:right;">ΔNMI</th>
-                  <th style="padding:4px 4px;text-align:right;">ms</th>
-                  <th style="padding:4px 5px;text-align:center;">Use</th>
+                  <th style="padding:4px 6px;white-space:nowrap;">Engine</th>
+                  <th style="padding:4px 5px;text-align:right;white-space:nowrap;">NMI</th>
+                  <th style="padding:4px 5px;text-align:right;white-space:nowrap;">ΔNMI</th>
+                  <th style="padding:4px 5px;text-align:right;white-space:nowrap;">ms</th>
+                  <th style="padding:4px 6px;text-align:center;white-space:nowrap;">Use</th>
                 </tr>
               </thead>
               <tbody>
                 ${patient.compareCoregResults.map((row, idx) => `
-                  <tr style="border-top:1px solid rgba(148,163,184,0.12);${idx === 0 ? "background:rgba(56,189,248,0.10);" : ""}">
-                    <td style="padding:4px 6px;font-weight:${idx === 0 ? "700" : "500"};">${idx === 0 ? "★ " : ""}${row.label}</td>
-                    <td style="padding:4px 4px;text-align:right;font-variant-numeric:tabular-nums;">${row.nmiAfter.toFixed(3)}</td>
-                    <td style="padding:4px 4px;text-align:right;color:#4ade80;font-variant-numeric:tabular-nums;">${row.deltaNmi >= 0 ? "+" : ""}${row.deltaNmi.toFixed(3)}</td>
-                    <td style="padding:4px 4px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;">${row.elapsedMs}</td>
-                    <td style="padding:3px 4px;text-align:center;"><button class="fdbs-btn" data-apply-coreg="${idx}" style="padding:1px 6px;font-size:10px;">Apply</button></td>
+                  <tr style="border-top:1px solid rgba(148,163,184,0.12);${idx === 0 ? "background:linear-gradient(90deg,rgba(56,189,248,0.22),rgba(56,189,248,0.08));color:#e0f2fe;" : ""}">
+                    <td style="padding:4px 6px;font-weight:${idx === 0 ? "700" : "500"};white-space:nowrap;">${row.label}</td>
+                    <td style="padding:4px 5px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;">${row.nmiAfter.toFixed(3)}</td>
+                    <td style="padding:4px 5px;text-align:right;color:#4ade80;font-variant-numeric:tabular-nums;white-space:nowrap;">${row.deltaNmi >= 0 ? "+" : ""}${row.deltaNmi.toFixed(3)}</td>
+                    <td style="padding:4px 5px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;">${row.elapsedMs}</td>
+                    <td style="padding:3px 5px;text-align:center;white-space:nowrap;"><button class="fdbs-btn" data-apply-coreg="${idx}" style="padding:1px 7px;font-size:10px;">Apply</button></td>
                   </tr>
                 `).join("")}
               </tbody>
             </table>
           </div>` : ""}
           ${patient.compareResults?.length ? `
-          <div style="border:1px solid rgba(148,163,184,0.22);border-radius:8px;overflow:hidden;">
-            <div style="padding:5px 8px;background:rgba(15,23,42,0.75);font-weight:700;display:flex;justify-content:space-between;align-items:center;">
-              <span>2. Normalization (MRI → MNI · Cerebellar ROI)</span>
-              <span style="color:#4ade80;font-weight:600;">Ranked by Cb NMI + NCC</span>
+          <div style="border:1px solid rgba(148,163,184,0.24);border-radius:10px;overflow:hidden;background:rgba(10,22,52,0.38);">
+            <div style="padding:5px 8px;background:rgba(15,23,42,0.68);font-weight:700;display:flex;justify-content:space-between;align-items:center;white-space:nowrap;">
+              <span>2. Normalization (MRI → MNI · Cerebellar)</span>
+              <span style="color:#4ade80;font-weight:600;font-size:10px;">Ranked by Cb NMI + NCC</span>
             </div>
             <table style="width:100%;border-collapse:collapse;text-align:left;">
               <thead>
                 <tr style="border-bottom:1px solid rgba(148,163,184,0.2);color:var(--muted);">
-                  <th style="padding:4px 6px;">Norm Engine</th>
-                  <th style="padding:4px 4px;text-align:right;">Cb NMI</th>
-                  <th style="padding:4px 4px;text-align:right;">Cb NCC</th>
-                  <th style="padding:4px 4px;text-align:right;">ms</th>
-                  <th style="padding:4px 5px;text-align:center;">Use</th>
+                  <th style="padding:4px 6px;white-space:nowrap;">Engine</th>
+                  <th style="padding:4px 5px;text-align:right;white-space:nowrap;">Cb NMI</th>
+                  <th style="padding:4px 5px;text-align:right;white-space:nowrap;">Cb NCC</th>
+                  <th style="padding:4px 5px;text-align:right;white-space:nowrap;">ms</th>
+                  <th style="padding:4px 6px;text-align:center;white-space:nowrap;">Use</th>
                 </tr>
               </thead>
               <tbody>
                 ${patient.compareResults.map((row, idx) => `
-                  <tr style="border-top:1px solid rgba(148,163,184,0.12);${idx === 0 ? "background:rgba(34,197,94,0.10);" : ""}">
-                    <td style="padding:4px 6px;font-weight:${idx === 0 ? "700" : "500"};">${idx === 0 ? "★ " : ""}${row.label}</td>
-                    <td style="padding:4px 4px;text-align:right;font-variant-numeric:tabular-nums;">${row.cbNmi.toFixed(3)}</td>
-                    <td style="padding:4px 4px;text-align:right;font-variant-numeric:tabular-nums;">${row.cbNcc.toFixed(3)}</td>
-                    <td style="padding:4px 4px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;">${row.elapsedMs}</td>
-                    <td style="padding:3px 4px;text-align:center;"><button class="fdbs-btn" data-apply-cmp="${idx}" style="padding:1px 6px;font-size:10px;">Apply</button></td>
+                  <tr style="border-top:1px solid rgba(148,163,184,0.12);${idx === 0 ? "background:linear-gradient(90deg,rgba(34,197,94,0.22),rgba(34,197,94,0.08));color:#dcfce7;" : ""}">
+                    <td style="padding:4px 6px;font-weight:${idx === 0 ? "700" : "500"};white-space:nowrap;">${row.label}</td>
+                    <td style="padding:4px 5px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;">${row.cbNmi.toFixed(3)}</td>
+                    <td style="padding:4px 5px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;">${row.cbNcc.toFixed(3)}</td>
+                    <td style="padding:4px 5px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;">${row.elapsedMs}</td>
+                    <td style="padding:3px 5px;text-align:center;white-space:nowrap;"><button class="fdbs-btn" data-apply-cmp="${idx}" style="padding:1px 7px;font-size:10px;">Apply</button></td>
                   </tr>
                 `).join("")}
               </tbody>
@@ -3200,6 +3192,10 @@ function render({ model, el }) {
     const w = renderer.domElement.clientWidth || renderer.domElement.width || 1280;
     const h = renderer.domElement.clientHeight || renderer.domElement.height || 720;
 
+    // Ensure SVG export is always dead-center in the full frame even when Controls drawer is open
+    const savedOff = curDrawerOffsetPx;
+    applyCameraCentering(0);
+
     // Hide tracts, FX & handles for clean transparent 3D atlas surface render
     const prevTractsVis = tractsGroup.visible;
     const prevFxVis = fxGroup.visible;
@@ -3295,7 +3291,7 @@ function render({ model, el }) {
       );
     }
 
-    return [
+    const svgOut = [
       `<?xml version="1.0" encoding="UTF-8"?>`,
       `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">`,
       `  <g id="focus-atlas-3d">`,
@@ -3309,6 +3305,9 @@ function render({ model, el }) {
       `  </g>`,
       `</svg>`,
     ].join("\n");
+    applyCameraCentering(savedOff);
+    renderer.render(scene, camera);
+    return svgOut;
   }
 
   function exportAtlasSVG() {
@@ -3458,6 +3457,8 @@ function render({ model, el }) {
   }
 
   function captureAnnotated3DDataURL() {
+    const savedOff = curDrawerOffsetPx;
+    applyCameraCentering(0);
     const prevGizmoVis = gizmoGroup.visible;
     gizmoGroup.visible = false;
     renderer.render(scene, camera);
@@ -3568,6 +3569,7 @@ function render({ model, el }) {
     ctx.restore();
 
     gizmoGroup.visible = prevGizmoVis;
+    applyCameraCentering(savedOff);
     renderer.render(scene, camera);
     return off.toDataURL("image/png");
   }
@@ -3800,24 +3802,33 @@ function render({ model, el }) {
         qcLines.push([`Orient (${side === "left" ? "L" : "R"})`, `${mLabel}: phi=${or.angleDeg >= 0 ? "+" : ""}${or.angleDeg} deg${unc} | Polar=${or.polarAngleDeg} deg (${or.polarQuality}) | Conf=${or.confidence}%${note}`]);
       }
 
-      const boxH = qcLines.length * 5.2 + 5;
+      // Pre-wrap every QC row cleanly across multiple lines so Cerebellar Norm & long fields never overflow the box
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8.1);
+      const wrappedQc = qcLines.map(([k, v]) => [k, doc.splitTextToSize(String(v), 142)]);
+      const lineStep = 4.4;
+      const rowGap = 1.2;
+      const totalQcH = wrappedQc.reduce((acc, [, lns]) => acc + lns.length * lineStep + rowGap, 0);
+      const boxH = totalQcH + 5.5;
+      if (y2 + boxH > 282) y2 = addPageHeader("CerebelFixel — Pipeline & Orientation QC");
       doc.setFillColor(243, 246, 253);
       doc.setDrawColor(196, 212, 240);
       doc.setLineWidth(0.3);
       doc.roundedRect(14, y2 - 1.5, 182, boxH, 2, 2, "FD");
-      y2 += 3;
+      y2 += 3.2;
       doc.setFontSize(8.1);
-      for (const [k, v] of qcLines) {
+      for (const [k, lns] of wrappedQc) {
         doc.setFont("helvetica", "bold");
         doc.setTextColor(0, 33, 165);
         doc.text(k, 17, y2);
         doc.setFont("helvetica", "normal");
         doc.setTextColor(15, 23, 42);
-        const clipped = doc.splitTextToSize(v, 145);
-        doc.text(clipped[0], 48, y2);
-        y2 += 5.2;
+        for (let li = 0; li < lns.length; li++) {
+          doc.text(lns[li], 48, y2 + li * lineStep);
+        }
+        y2 += lns.length * lineStep + rowGap;
       }
-      y2 += 5.5;
+      y2 += 4.5;
     }
 
     // Multi-Engine Co-Registration & Normalization Benchmark + Ranking Criteria
@@ -3847,12 +3858,12 @@ function render({ model, el }) {
         y2 += 5.0;
         patient.compareCoregResults.forEach((row, idx) => {
           if (idx === 0) {
-            doc.setFillColor(232, 244, 253);
+            doc.setFillColor(219, 239, 254);
             doc.rect(14, y2 - 3.4, 182, 4.6, "F");
           }
           doc.setFont("helvetica", idx === 0 ? "bold" : "normal");
-          doc.setTextColor(15, 23, 42);
-          doc.text(idx === 0 ? "#1 *" : `#${idx + 1}`, 14, y2);
+          doc.setTextColor(idx === 0 ? 3 : 15, idx === 0 ? 105 : 23, idx === 0 ? 161 : 42);
+          doc.text(`#${idx + 1}`, 14, y2);
           doc.text(row.label, 27, y2);
           doc.text(row.nmiBefore.toFixed(3), 104, y2);
           doc.text(row.nmiAfter.toFixed(3), 128, y2);
@@ -3880,12 +3891,12 @@ function render({ model, el }) {
         y2 += 5.0;
         patient.compareResults.forEach((row, idx) => {
           if (idx === 0) {
-            doc.setFillColor(232, 248, 238);
+            doc.setFillColor(220, 252, 231);
             doc.rect(14, y2 - 3.4, 182, 4.6, "F");
           }
           doc.setFont("helvetica", idx === 0 ? "bold" : "normal");
-          doc.setTextColor(15, 23, 42);
-          doc.text(idx === 0 ? "#1 *" : `#${idx + 1}`, 14, y2);
+          doc.setTextColor(idx === 0 ? 21 : 15, idx === 0 ? 128 : 23, idx === 0 ? 61 : 42);
+          doc.text(`#${idx + 1}`, 14, y2);
           doc.text(row.label.slice(0, 28), 27, y2);
           doc.text(row.nmiAfter.toFixed(3), 84, y2);
           doc.text(row.cbNmi.toFixed(3), 106, y2);
@@ -4038,8 +4049,9 @@ function render({ model, el }) {
     }
   }
 
-  // ---- Interactive 3D Raycasting: Click Contacts, Drag Lead Shaft, Hover Tooltip ----
+  // ---- Interactive 3D Raycasting: Click Contacts, Drag Lead Shaft, Anime Jelly ROI Drag, Click Artifact Cloud ----
   const raycaster = new THREE.Raycaster();
+  raycaster.params.Points.threshold = 2.6;
   const mouse = new THREE.Vector2();
   const dragPlane = new THREE.Plane();
   const dragIntersect = new THREE.Vector3();
@@ -4047,6 +4059,54 @@ function render({ model, el }) {
   let draggingLeadIdx = -1;
   let draggingHandleKind = ""; // "handle-tip" | "handle-entry" | "lead-shaft"
   let pointerDownXY = [0, 0];
+
+  // Anime Jelly-Physics ROI Drag & Bounce Spring State
+  let jellyDragMesh = null;
+  const jellyDragAnchor = new THREE.Vector3();
+  const jellyDragCentroid = new THREE.Vector3();
+  const jellyAnims = new Map(); // mesh -> { disp: Vec3, vel: Vec3, centroid: Vec3 }
+
+  function setMeshJellyTransform(mesh, disp, centroid) {
+    const mag = disp.length();
+    // Soft volume-preserving anime squash-and-stretch along pull direction
+    const stretch = Math.min(0.28, mag * 0.032);
+    const invSqrt = 1 / Math.sqrt(1 + stretch);
+    const ax = mag > 1e-4 ? Math.abs(disp.x) / mag : 0.33;
+    const ay = mag > 1e-4 ? Math.abs(disp.y) / mag : 0.33;
+    const az = mag > 1e-4 ? Math.abs(disp.z) / mag : 0.33;
+    const sx = invSqrt + (1 + stretch - invSqrt) * ax;
+    const sy = invSqrt + (1 + stretch - invSqrt) * ay;
+    const sz = invSqrt + (1 + stretch - invSqrt) * az;
+    mesh.scale.set(sx, sy, sz);
+    // Keep scaling pivoted cleanly around the ROI's own anatomical centroid + elastic displacement!
+    mesh.position.set(
+      disp.x + centroid.x * (1 - sx),
+      disp.y + centroid.y * (1 - sy),
+      disp.z + centroid.z * (1 - sz)
+    );
+  }
+
+  function stepJellyPhysics(dtSec) {
+    if (jellyAnims.size === 0) return;
+    const k = 340.0; // lively anime spring stiffness
+    const c = 10.5;  // underdamped jelly bounce
+    const subDt = Math.min(0.025, dtSec);
+    for (const [mesh, st] of jellyAnims.entries()) {
+      if (mesh === jellyDragMesh) continue;
+      st.vel.x += (-k * st.disp.x - c * st.vel.x) * subDt;
+      st.vel.y += (-k * st.disp.y - c * st.vel.y) * subDt;
+      st.vel.z += (-k * st.disp.z - c * st.vel.z) * subDt;
+      st.disp.x += st.vel.x * subDt;
+      st.disp.y += st.vel.y * subDt;
+      st.disp.z += st.vel.z * subDt;
+      setMeshJellyTransform(mesh, st.disp, st.centroid);
+      if (st.disp.lengthSq() < 1e-5 && st.vel.lengthSq() < 1e-4) {
+        mesh.position.set(0, 0, 0);
+        mesh.scale.set(1, 1, 1);
+        jellyAnims.delete(mesh);
+      }
+    }
+  }
 
   function updateMouse(e) {
     const rect = renderer.domElement.getBoundingClientRect();
@@ -4092,6 +4152,31 @@ function render({ model, el }) {
         dragPlane.setFromNormalAndCoplanarPoint(camDir, leadHits[0].point);
         dragOffset.copy(tipV).sub(leadHits[0].point);
         renderer.domElement.style.cursor = "grabbing";
+        return;
+      }
+    }
+
+    // 3. Left-button drag on any visible Atlas ROI -> Anime Jelly elastic pull & bounce!
+    if (e.button === 0 && !annotateMode && !e.altKey) {
+      const visMeshes = meshList.filter((m) => m.visible);
+      const roiHits = raycaster.intersectObjects(visMeshes, false);
+      if (roiHits.length > 0) {
+        const hitMesh = roiHits[0].object;
+        const s = hitMesh.userData?.struct;
+        jellyDragMesh = hitMesh;
+        jellyDragAnchor.copy(roiHits[0].point);
+        if (s && Array.isArray(s.centroid)) jellyDragCentroid.set(s.centroid[0], s.centroid[1], s.centroid[2]);
+        else jellyDragCentroid.copy(roiHits[0].point);
+        controls.enabled = false;
+        const camDir = new THREE.Vector3();
+        camera.getWorldDirection(camDir);
+        dragPlane.setFromNormalAndCoplanarPoint(camDir, roiHits[0].point);
+        jellyAnims.set(hitMesh, {
+          disp: new THREE.Vector3(),
+          vel: new THREE.Vector3(),
+          centroid: jellyDragCentroid.clone(),
+        });
+        renderer.domElement.style.cursor = "grabbing";
       }
     }
   });
@@ -4099,6 +4184,23 @@ function render({ model, el }) {
   renderer.domElement.addEventListener("pointermove", (e) => {
     const rect = updateMouse(e);
     raycaster.setFromCamera(mouse, camera);
+
+    if (jellyDragMesh) {
+      if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
+        const raw = dragIntersect.clone().sub(jellyDragAnchor);
+        // Elastic rubber-band falloff so ROI stretches smoothly like jelly (capped at 7.5 mm)
+        const len = raw.length();
+        const elasticLen = 7.5 * Math.tanh((len * 0.55) / 7.5);
+        const disp = len > 1e-4 ? raw.multiplyScalar(elasticLen / len) : new THREE.Vector3();
+        const st = jellyAnims.get(jellyDragMesh);
+        if (st) {
+          st.disp.copy(disp);
+          st.vel.set(0, 0, 0);
+          setMeshJellyTransform(jellyDragMesh, st.disp, st.centroid);
+        }
+      }
+      return;
+    }
 
     if (draggingLeadIdx >= 0) {
       if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
@@ -4207,6 +4309,21 @@ function render({ model, el }) {
   });
 
   renderer.domElement.addEventListener("pointerup", (e) => {
+    const moved = Math.hypot(e.clientX - pointerDownXY[0], e.clientY - pointerDownXY[1]);
+    if (jellyDragMesh) {
+      const st = jellyAnims.get(jellyDragMesh);
+      if (st && moved >= 5) {
+        st.vel.copy(st.disp).multiplyScalar(-4.5);
+      } else if (st) {
+        jellyDragMesh.position.set(0, 0, 0);
+        jellyDragMesh.scale.set(1, 1, 1);
+        jellyAnims.delete(jellyDragMesh);
+      }
+      jellyDragMesh = null;
+      controls.enabled = true;
+      renderer.domElement.style.cursor = "default";
+      if (moved >= 5) return;
+    }
     if (draggingLeadIdx >= 0) {
       draggingLeadIdx = -1;
       draggingHandleKind = "";
@@ -4215,12 +4332,24 @@ function render({ model, el }) {
       renderSidebar();
       return;
     }
-    // Left-click only (e.button === 0) for contact activation, gizmo, and ROI click
+    // Left-click only (e.button === 0) for contact activation, gizmo, artifact hide, and ROI click
     if (e.button !== 0) return;
-    const moved = Math.hypot(e.clientX - pointerDownXY[0], e.clientY - pointerDownXY[1]);
     if (moved < 5) {
       updateMouse(e);
       raycaster.setFromCamera(mouse, camera);
+
+      // Clicking directly on the 3D electrode artifact cloud immediately hides it!
+      if (patient.showCtArtifact3D && ctArtifactGroup.children.length > 0) {
+        const artHits = raycaster.intersectObjects(ctArtifactGroup.children.filter((c) => c.visible), false);
+        if (artHits.length > 0) {
+          patient.showCtArtifact3D = false;
+          ctArtifactGroup.children.forEach((c) => { c.visible = false; });
+          tooltip.style.display = "none";
+          renderSidebar();
+          return;
+        }
+      }
+
       const leadHits = raycaster.intersectObjects(interactiveLeadMeshes, false);
 
       // Annotate mode (or Alt+Click anywhere on a nucleus or lead)
@@ -4372,23 +4501,28 @@ function render({ model, el }) {
     togglePin(e);
   });
 
-  hudDock.addEventListener("mouseenter", () => {
-    clearTimeout(hudCloseTimer);
-    hudDock.classList.add("open");
-  });
-  hudDock.addEventListener("mouseleave", () => {
-    if (hudPinned) return;
-    clearTimeout(hudCloseTimer);
-    hudCloseTimer = setTimeout(() => {
-      if (!hudPinned) hudDock.classList.remove("open");
-    }, 180);
-  });
-  root.querySelector("#fdbs-hud-trigger").addEventListener("click", (e) => {
-    e.stopPropagation();
-    clearTimeout(hudCloseTimer);
-    hudPinned = !hudPinned;
-    hudDock.classList.toggle("open", hudPinned);
-  });
+  if (hudDock) {
+    hudDock.addEventListener("mouseenter", () => {
+      clearTimeout(hudCloseTimer);
+      hudDock.classList.add("open");
+    });
+    hudDock.addEventListener("mouseleave", () => {
+      if (hudPinned) return;
+      clearTimeout(hudCloseTimer);
+      hudCloseTimer = setTimeout(() => {
+        if (!hudPinned) hudDock.classList.remove("open");
+      }, 180);
+    });
+    const hudTrig = root.querySelector("#fdbs-hud-trigger");
+    if (hudTrig) {
+      hudTrig.addEventListener("click", (e) => {
+        e.stopPropagation();
+        clearTimeout(hudCloseTimer);
+        hudPinned = !hudPinned;
+        hudDock.classList.toggle("open", hudPinned);
+      });
+    }
+  }
 
   root.querySelector("#fdbs-brain-toggle").addEventListener("click", (e) => {
     e.stopPropagation();
@@ -4817,30 +4951,49 @@ function render({ model, el }) {
   root.querySelector("#fdbs-clear-app").addEventListener("click", () => {
     detachGizmo();
     clearAllAnnotations();
+    closeContactCtx();
     annotateMode = false;
-    root.querySelector("#fdbs-annotate-mode").classList.remove("active");
+    dragLeadMode = false;
+    root.querySelector("#fdbs-annotate-mode")?.classList.remove("active");
+    root.querySelector("#fdbs-drag-mode")?.classList.remove("active");
+
+    patient.busy = false;
     patient.mriVol = null;
     patient.savedMriName = "";
     patient.savedCtName = "";
     patient.ctVol = null;
+    patient.onnxModelBuffer = null;
+    patient.onnxModelName = "";
+    patient.auxOnnxBuffer = null;
+    patient.auxOnnxName = "";
     patient.warpedMriU8 = null;
     patient.warpedCtU8 = null;
     patient.coregRes = null;
     patient.normRes = null;
     patient.warpField = null;
     patient.leadRes = null;
+    patient.compareCoregResults = null;
+    patient.compareResults = null;
+    patient.showCtArtifact3D = false;
     patient.mriToCtMat = mat4Identity();
     patient.mniToNativeMriMat = mat4Identity();
     patient.sliceSource = "7t";
-    patient.warpNudge = { cx: 0, cy: -13, cz: -6, dx: 0, dy: 0, dz: 0, sigma: 14 };
+    patient.warpNudge = { cx: 0, cy: -56, cz: -32, dx: 0, dy: 0, dz: 0, sigma: 16 };
     patient.statusLog = "Cleared! Upload native Pre-op MRI & Post-op CT/MRI or click a Demo button.";
     updateCtArtifactCloud(null);
+
+    orientState.results = { left: null, right: null };
+    orientState.markerDistOverride = { left: null, right: null };
+    orientState.status = "Cleared. Load a Post-op CT (or Demo: Post-op CT) for orientation detection.";
+
+    for (const [m] of jellyAnims.entries()) { m.position.set(0, 0, 0); m.scale.set(1, 1, 1); }
+    jellyAnims.clear();
 
     showSlices2D = false;
     root.querySelector("#fdbs-toggle-2d").classList.remove("active");
     root.querySelector("#fdbs-slices-strip").classList.add("hidden");
     showSlices3D = { axial: false, coronal: false, sagittal: false };
-    ["#fdbs-3d-ax", "#fdbs-3d-cor", "#fdbs-3d-sag"].forEach((id) => root.querySelector(id).classList.remove("active"));
+    ["#fdbs-3d-ax", "#fdbs-3d-cor", "#fdbs-3d-sag"].forEach((id) => root.querySelector(id)?.classList.remove("active"));
 
     const defKey = "Ataxia — Dentate Nucleus (Bilateral)";
     presetSel.value = defKey;
@@ -4899,12 +5052,25 @@ function render({ model, el }) {
   bind3DSliceBtn("#fdbs-3d-cor", "coronal");
   bind3DSliceBtn("#fdbs-3d-sag", "sagittal");
 
+  // ---- Dynamic 3D Camera Centering (centers brain in remaining space when Controls drawer is open) ----
+  let curDrawerOffsetPx = 0;
+  function applyCameraCentering(offsetPx) {
+    const w = viewport.clientWidth || 800;
+    const h = viewport.clientHeight || 520;
+    if (Math.abs(offsetPx) > 0.5) {
+      camera.setViewOffset(w, h, offsetPx, 0, w, h);
+    } else {
+      camera.clearViewOffset();
+    }
+    camera.updateProjectionMatrix();
+  }
+
   // ---- Resize & 60 FPS Animation Loop ----
   function onResize() {
     const w = viewport.clientWidth || 800;
     const h = viewport.clientHeight || 520;
     camera.aspect = w / h;
-    camera.updateProjectionMatrix();
+    applyCameraCentering(curDrawerOffsetPx);
     renderer.setSize(w, h, false);
   }
   const ro = new ResizeObserver(onResize);
@@ -4917,6 +5083,17 @@ function render({ model, el }) {
     rafId = requestAnimationFrame(animate);
     const dtSec = Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
+
+    // Smoothly glide 3D scene center to remaining open space when Controls drawer opens/closes
+    const w = viewport.clientWidth || 800;
+    const drawerOpen = drawerWrap.classList.contains("open");
+    const targetOff = drawerOpen ? Math.min(w * 0.28, (sidebarEl.offsetWidth || 472) * 0.5 + 8) : 0;
+    if (Math.abs(targetOff - curDrawerOffsetPx) > 0.25) {
+      curDrawerOffsetPx += (targetOff - curDrawerOffsetPx) * Math.min(1, dtSec * 12);
+      applyCameraCentering(curDrawerOffsetPx);
+    }
+
+    stepJellyPhysics(dtSec);
     controls.update();
     updatePulseFX(dtSec);
     updateAnnotationsScreen();
