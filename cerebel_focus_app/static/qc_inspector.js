@@ -599,13 +599,10 @@ export function createQCInspector({
       : planeType === "cor" ? orig[1] + st.iy * sp[1]
       : orig[0] + st.ix * sp[0];
 
-    // Quantitative metrics for this slice (modality-invariant raw-intensity NMI shift for Co-Reg, edge Chamfer for Norm)
+    // Quantitative metrics for this slice: modality-invariant raw-intensity 2D NMI shift
+    // works cleanly for both Co-Reg (CT <-> MRI) and Normalization (3T Clinical T1 <-> 7T Ex Vivo Template)
     const metrics = (volA && volB)
-      ? computeSliceDeviationMetrics(
-          st.domain === "coreg" ? sA.raw : sA.data,
-          st.domain === "coreg" ? sB.raw : sB.data,
-          w, h, spU, spV, st.edgeThresh, st.domain === "coreg"
-        )
+      ? computeSliceDeviationMetrics(sA.raw, sB.raw, w, h, spU, spV, st.edgeThresh, true)
       : { ncc: 0, edgeNcc: 0, meanDevMm: 0, hd95Mm: 0, edgeOverlapPct: 0, valid: false };
     st.lastMetrics[planeType] = metrics;
 
@@ -897,9 +894,9 @@ export function createQCInspector({
       const warpStr = sm ? `Mean ${sm.meanSubcortexDispMm} mm · Max ${sm.maxDispMm} mm (${sm.gridSize}³)` : "Affine / Session";
       els.scorecard.innerHTML = `
         <div class="qc-stat"><span class="qc-stat-k">Normalization Status</span><span class="qc-badge ${statusCls}">${statusTxt}</span></div>
-        <div class="qc-stat"><span class="qc-stat-k">Mean Atlas/7T Edge Δ</span><span class="qc-stat-v ${meanDev <= 2.0 ? "good" : meanDev <= 3.2 ? "mid" : "bad"}">${validArr.length ? `${meanDev.toFixed(2)} mm` : "—"}</span></div>
-        <div class="qc-stat"><span class="qc-stat-k">95th-Pct Edge Δ (HD95)</span><span class="qc-stat-v">${validArr.length ? `${hd95.toFixed(2)} mm` : "—"}</span></div>
-        <div class="qc-stat"><span class="qc-stat-k">Cerebellar NCC</span><span class="qc-stat-v">${validArr.length ? avgNcc.toFixed(3) : "—"}</span></div>
+        <div class="qc-stat"><span class="qc-stat-k">Residual 7T NMI Shift</span><span class="qc-stat-v ${meanDev <= 2.0 ? "good" : meanDev <= 3.2 ? "mid" : "bad"}">${validArr.length ? `${meanDev.toFixed(2)} mm` : "—"}</span></div>
+        <div class="qc-stat"><span class="qc-stat-k">Peak Axis Shift</span><span class="qc-stat-v">${validArr.length ? `${hd95.toFixed(2)} mm` : "—"}</span></div>
+        <div class="qc-stat"><span class="qc-stat-k">Alignment Score</span><span class="qc-stat-v">${validArr.length ? `${avgOverlap.toFixed(0)}%` : "—"}</span></div>
         <div class="qc-stat"><span class="qc-stat-k">Pipeline NMI</span><span class="qc-stat-v">${nmiStr}</span></div>
         <div class="qc-stat"><span class="qc-stat-k">Nonlinear Warp</span><span class="qc-stat-v qc-stat-sm">${warpStr}</span></div>
       `;

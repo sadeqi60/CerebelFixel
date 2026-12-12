@@ -280,6 +280,26 @@ pub fn normalize_affine_12dof(mri_vol: &Volume, mni_ref: &Volume) -> RigidAffine
     };
     let very_coarse = sample_fixed_grid(mni_ref, 12.5, whole_roi, n_bins);
     let coarse = sample_fixed_grid(mni_ref, 8.5, whole_roi, n_bins);
+    let mid = sample_fixed_grid(mni_ref, 5.5, whole_roi, n_bins);
+    let sub_roi = Roi3D {
+        xmin: -48.0,
+        xmax: 48.0,
+        ymin: -84.0,
+        ymax: 10.0,
+        zmin: -56.0,
+        zmax: 16.0,
+    };
+    let sub = sample_fixed_grid(mni_ref, 3.2, sub_roi, n_bins);
+    let cb_roi = Roi3D {
+        xmin: -48.0,
+        xmax: 48.0,
+        ymin: -84.0,
+        ymax: -16.0,
+        zmin: -56.0,
+        zmax: 4.0,
+    };
+    let cb_eval = sample_fixed_grid(mni_ref, 3.5, cb_roi, n_bins);
+
     let nmi_before = compute_nmi(
         &coarse,
         mri_vol,
@@ -290,24 +310,42 @@ pub fn normalize_affine_12dof(mri_vol: &Volume, mni_ref: &Volume) -> RigidAffine
         false,
     );
 
-    // Multi-start global 3D basin search over BOTH full-volume centroid and 175mm neck-cropped head centroid
-    let mut best_global = f64::NEG_INFINITY;
-    let mut best_t = [params.tx, params.ty, params.tz];
-    let starts = [
-        [c_mri_full[0] - c_mni[0], c_mri_full[1] - c_mni[1], c_mri_full[2] - c_mni[2]],
-        [c_mri_head[0] - c_mni[0], c_mri_head[1] - c_mni[1], c_mri_head[2] - c_mni[2]],
-    ];
+    // Evaluate both full-volume centroid and 175mm neck-cropped head centroid independently,
+    // then select the converged candidate with the highest Whole-Brain + 2x Cerebellar ROI NMI.
+    let starts = if (c_mri_full[2] - c_mri_head[2]).abs() > 4.0 {
+        vec![
+            [c_mri_full[0] - c_mni[0], c_mri_full[1] - c_mni[1], c_mri_full[2] - c_mni[2]],
+            [c_mri_head[0] - c_mni[0], c_mri_head[1] - c_mni[1], c_mri_head[2] - c_mni[2]],
+        ]
+    } else {
+        vec![[c_mri_full[0] - c_mni[0], c_mri_full[1] - c_mni[1], c_mri_full[2] - c_mni[2]]]
+    };
+
+    let mut best_candidate = params;
+    let mut best_combined = f64::NEG_INFINITY;
+
     for st in &starts {
+        let mut cand = AffineParams {
+            tx: st[0],
+            ty: st[1],
+            tz: st[2],
+            cx: c_mni[0],
+            cy: c_mni[1],
+            cz: c_mni[2],
+            ..Default::default()
+        };
+        let mut best_global = f64::NEG_INFINITY;
+        let mut best_t = [cand.tx, cand.ty, cand.tz];
         for dz in (-45..=45).step_by(15) {
             for dy in (-30..=30).step_by(15) {
                 for dx in (-30..=30).step_by(15) {
-                    params.tx = st[0] + dx as f64;
-                    params.ty = st[1] + dy as f64;
-                    params.tz = st[2] + dz as f64;
+                    cand.tx = st[0] + dx as f64;
+                    cand.ty = st[1] + dy as f64;
+                    cand.tz = st[2] + dz as f64;
                     let sc = compute_nmi(
                         &very_coarse,
                         mri_vol,
-                        &build_affine_mat(&params),
+                        &build_affine_mat(&cand),
                         None,
                         n_bins,
                         f32::INFINITY,
@@ -315,92 +353,67 @@ pub fn normalize_affine_12dof(mri_vol: &Volume, mni_ref: &Volume) -> RigidAffine
                     );
                     if sc > best_global {
                         best_global = sc;
-                        best_t = [params.tx, params.ty, params.tz];
+                        best_t = [cand.tx, cand.ty, cand.tz];
                     }
                 }
             }
         }
+        cand.tx = best_t[0];
+        cand.ty = best_t[1];
+        cand.tz = best_t[2];
+
+        // Stage 1: 6-DOF Rigid
+        let mut score = compute_nmi(&coarse, mri_vol, &build_affine_mat(&cand), None, n_bins, f32::INFINITY, false);
+        optimize_pass(
+            &mut cand,
+            &coarse,
+            mri_vol,
+            &[0, 1, 2, 3, 4, 5],
+            &[(6.0, 4.5, 0.04), (2.5, 2.0, 0.02)],
+            n_bins,
+            f32::INFINITY,
+            false,
+            &mut score,
+        );
+
+        // Stage 2: 12-DOF Affine
+        score = compute_nmi(&mid, mri_vol, &build_affine_mat(&cand), None, n_bins, f32::INFINITY, false);
+        optimize_pass(
+            &mut cand,
+            &mid,
+            mri_vol,
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+            &[(1.5, 1.2, 0.025), (0.6, 0.5, 0.01)],
+            n_bins,
+            f32::INFINITY,
+            false,
+            &mut score,
+        );
+
+        // Stage 3: Infratentorial & Cerebellar ROI Refinement
+        score = compute_nmi(&sub, mri_vol, &build_affine_mat(&cand), None, n_bins, f32::INFINITY, false);
+        optimize_pass(
+            &mut cand,
+            &sub,
+            mri_vol,
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8],
+            &[(0.5, 0.4, 0.01), (0.2, 0.2, 0.005)],
+            n_bins,
+            f32::INFINITY,
+            false,
+            &mut score,
+        );
+
+        let mat = build_affine_mat(&cand);
+        let w_nmi = compute_nmi(&coarse, mri_vol, &mat, None, n_bins, f32::INFINITY, false);
+        let cb_nmi = compute_nmi(&cb_eval, mri_vol, &mat, None, n_bins, f32::INFINITY, false);
+        let combined = w_nmi + 2.0 * cb_nmi;
+        if combined > best_combined {
+            best_combined = combined;
+            best_candidate = cand;
+        }
     }
-    params.tx = best_t[0];
-    params.ty = best_t[1];
-    params.tz = best_t[2];
-
-    let mut best_score = compute_nmi(
-        &coarse,
-        mri_vol,
-        &build_affine_mat(&params),
-        None,
-        n_bins,
-        f32::INFINITY,
-        false,
-    );
-
-    // Stage 1: 6-DOF Rigid
-    optimize_pass(
-        &mut params,
-        &coarse,
-        mri_vol,
-        &[0, 1, 2, 3, 4, 5],
-        &[(6.0, 4.5, 0.04), (2.5, 2.0, 0.02)],
-        n_bins,
-        f32::INFINITY,
-        false,
-        &mut best_score,
-    );
-
-    // Stage 2: 12-DOF Affine (translation + rotation + scale + shear)
-    let mid = sample_fixed_grid(mni_ref, 5.5, whole_roi, n_bins);
-    best_score = compute_nmi(
-        &mid,
-        mri_vol,
-        &build_affine_mat(&params),
-        None,
-        n_bins,
-        f32::INFINITY,
-        false,
-    );
-    optimize_pass(
-        &mut params,
-        &mid,
-        mri_vol,
-        &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-        &[(1.5, 1.2, 0.025), (0.6, 0.5, 0.01)],
-        n_bins,
-        f32::INFINITY,
-        false,
-        &mut best_score,
-    );
-
-    // Stage 3: Infratentorial & Cerebellar ROI Refinement
-    let sub_roi = Roi3D {
-        xmin: -48.0,
-        xmax: 48.0,
-        ymin: -84.0,
-        ymax: 10.0,
-        zmin: -56.0,
-        zmax: 16.0,
-    };
-    let sub = sample_fixed_grid(mni_ref, 3.2, sub_roi, n_bins);
-    best_score = compute_nmi(
-        &sub,
-        mri_vol,
-        &build_affine_mat(&params),
-        None,
-        n_bins,
-        f32::INFINITY,
-        false,
-    );
-    optimize_pass(
-        &mut params,
-        &sub,
-        mri_vol,
-        &[0, 1, 2, 3, 4, 5, 6, 7, 8],
-        &[(0.5, 0.4, 0.01), (0.2, 0.2, 0.005)],
-        n_bins,
-        f32::INFINITY,
-        false,
-        &mut best_score,
-    );
+    params = best_candidate;
 
     let matrix = build_affine_mat(&params);
     let nmi_after = compute_nmi(&coarse, mri_vol, &matrix, None, n_bins, f32::INFINITY, false);
