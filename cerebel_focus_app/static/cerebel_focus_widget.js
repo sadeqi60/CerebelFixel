@@ -339,7 +339,9 @@ function render({ model, el }) {
         </div>
       </div>
       <div class="fdbs-toolbar">
+        <button class="fdbs-btn" id="fdbs-toggle-2d" title="Toggle 2D Tri-Planar 7T Ex Vivo MRI">7T Slices</button>
         <button class="fdbs-btn fdbs-btn-qc" id="fdbs-open-qc" title="Open CerebelFixel Registration QC">Registration QC</button>
+        <button class="fdbs-btn active" id="fdbs-toggle-fx" title="Toggle Dynamic Neural Signal Effects">Signal FX</button>
         <div class="fdbs-export-wrap" id="fdbs-export-wrap">
           <button class="fdbs-btn" id="fdbs-export-trigger" title="Export Atlas SVG, Scene PNG, QC SVG, CSV, JSON, Full PDF, or ZIP">Export ▾</button>
           <div class="fdbs-export-menu" id="fdbs-export-menu">
@@ -390,9 +392,7 @@ function render({ model, el }) {
               <button class="fdbs-hud-chip" id="fdbs-3d-ax">3D Ax</button>
               <button class="fdbs-hud-chip" id="fdbs-3d-cor">3D Cor</button>
               <button class="fdbs-hud-chip" id="fdbs-3d-sag">3D Sag</button>
-              <button class="fdbs-hud-chip" id="fdbs-toggle-2d" title="Toggle 2D Tri-Planar 7T Ex Vivo MRI">7T Slices</button>
               <span class="fdbs-hud-sep"></span>
-              <button class="fdbs-hud-chip active" id="fdbs-toggle-fx" title="Toggle Dynamic Neural Signal Effects">Signal FX</button>
               <button class="fdbs-hud-chip active" id="fdbs-brain-toggle" title="Toggle Translucent Whole-Brain Surface">Brain Shell</button>
               <button class="fdbs-hud-chip" id="fdbs-annotate-mode" title="Click any nucleus or lead (or Alt+Click) to add a glassy editable annotation">Annotate</button>
               <button class="fdbs-hud-chip" id="fdbs-drag-mode" title="Click a lead to show Tip &amp; Entry trajectory handles">Adjust Lead</button>
@@ -2529,7 +2529,10 @@ function render({ model, el }) {
           <span class="fdbs-status-pill">${mSpec.directional ? "1-3-3-1 Marker" : "Ring Lead"}</span>
         </div>
         <div class="fdbs-row" style="gap:6px;">
-          ${leads.map((l, i) => `<button class="fdbs-btn ${i === activeLeadIdx ? "active" : ""}" data-ol="${i}" style="flex:1;">${l.label} (${(l.rotDeg || 0) >= 0 ? "+" : ""}${Math.round(l.rotDeg || 0)}°)</button>`).join("")}
+          ${leads.map((l, i) => {
+            const shortLbl = l.label.replace(/\bLeft\b/g, "L").replace(/\bRight\b/g, "R");
+            return `<button class="fdbs-btn ${i === activeLeadIdx ? "active" : ""}" data-ol="${i}" style="flex:1;white-space:nowrap;">${shortLbl} (${(l.rotDeg || 0) >= 0 ? "+" : ""}${Math.round(l.rotDeg || 0)}°)</button>`;
+          }).join("")}
         </div>
         <div style="font-size:11.5px;color:var(--muted);line-height:1.35;">
           <b>${lead.model}</b> — ${mSpec.label}
@@ -2573,9 +2576,9 @@ function render({ model, el }) {
             <span class="fdbs-val" id="o-mdist-v">${curDist.toFixed(2)}</span>
           </div>
           <div class="fdbs-row" style="gap:6px;">
-            <button class="fdbs-btn active" id="o-detect-one" style="flex:1;" ${!hasCT ? "disabled" : ""}>Detect ${lead.label}</button>
-            <button class="fdbs-btn" id="o-detect-both" style="flex:1;" ${!hasCT ? "disabled" : ""}>Detect L &amp; R</button>
-            <button class="fdbs-btn" id="o-flip180" title="Resolve 180° CT ambiguity">Flip 180°</button>
+            <button class="fdbs-btn active" id="o-detect-one" style="flex:1;white-space:nowrap;" ${!hasCT ? "disabled" : ""}>Detect ${lead.id === "left" ? "L" : "R"}</button>
+            <button class="fdbs-btn" id="o-detect-both" style="flex:1;white-space:nowrap;" ${!hasCT ? "disabled" : ""}>Detect L &amp; R</button>
+            <button class="fdbs-btn" id="o-flip180" style="white-space:nowrap;" title="Resolve 180° CT ambiguity">Flip 180°</button>
           </div>
         ` : orientState.method === "xray" ? `
           <div class="fdbs-slider-row"><span>AP Offset (L↔R)</span><input type="range" id="o-x-ap" min="-1" max="1" step="0.05" value="${orientState.apOffset[lid]}"/><span class="fdbs-val" id="o-x-ap-v">${orientState.apOffset[lid].toFixed(2)}</span></div>
