@@ -45,7 +45,7 @@ const ATLAS_CATALOG = [
 
 const CLINICAL_PRESETS = {
   "Ataxia — Dentate Nucleus (Bilateral)": {
-    structures: ["DN", "InPn", "DN_dorsal", "STN", "RN", "Pf", "CM", "PAG", "FN", "DN_ventral", "MDTB_10", "VPM", "ZI", "VPL", "VLa"],
+    structures: ["DN", "InPn", "DN_dorsal", "STN", "RN", "Pf", "CM", "PAG", "FN", "DN_ventral", "VPM", "ZI", "VPL", "VLa"],
     leads: [
       { id: "left", label: "Left Lead", enabled: true, model: "Boston Vercise Cartesia (1-3-3-1)", tip: [-11.6, -55.6, -31.2], ringDeg: -144, arcDeg: -40, rotDeg: 94.3, activeContacts: ["C1a", "C2a"], amplitudeMa: 2.5, vtaRadiusMm: 2.6, color: "#FA4616" },
       { id: "right", label: "Right Lead", enabled: true, model: "Boston Vercise Cartesia (1-3-3-1)", tip: [9.2, -54.7, -28.8], ringDeg: -148, arcDeg: 25, rotDeg: -162.2, activeContacts: ["C1a", "C2a"], amplitudeMa: 2.5, vtaRadiusMm: 2.6, color: "#38bdf8" },
@@ -304,13 +304,7 @@ function render({ model, el }) {
   let mriContrast = { brightness: 1.0, contrast: 1.35 };
   let atlasOpacity = 0.52;
   let tractsMode = "activated";
-  let activeGroups = new Set([
-    "Hyperdirect (Cortico-STN)",
-    "Pallidothalamic & Forel",
-    "Cerebellothalamic (dDRTT)",
-    "Basal Ganglia & Indirect",
-    "Intralaminar (CM/Pf)",
-  ]);
+  let activeGroups = new Set();
   let visibleStructCodes = new Set(CLINICAL_PRESETS["Ataxia — Dentate Nucleus (Bilateral)"].structures);
   let selectedAtlasFilter = "all";
   let contactRoisOnlyOnLoad = true;
@@ -380,6 +374,28 @@ function render({ model, el }) {
             <button class="fdbs-hud-chip" id="fdbs-gz-done" title="Shortcut: Esc">Done</button>
           </div>
 
+          <div class="fdbs-hud-dock" id="fdbs-hud-dock">
+            <button class="fdbs-hud-pill" id="fdbs-hud-pill" title="Hover or click to pin Views &amp; Tools">
+              <span class="fdbs-pill-dot"></span> Views &amp; Tools
+            </button>
+            <div class="fdbs-hud-panel" id="fdbs-hud-panel">
+              <button class="fdbs-hud-chip" data-cam="ant">Ant</button>
+              <button class="fdbs-hud-chip" data-cam="post">Post</button>
+              <button class="fdbs-hud-chip" data-cam="left">Left</button>
+              <button class="fdbs-hud-chip" data-cam="right">Right</button>
+              <button class="fdbs-hud-chip" data-cam="sup">Sup</button>
+              <button class="fdbs-hud-chip" data-cam="focus">Focus</button>
+              <span class="fdbs-hud-sep"></span>
+              <button class="fdbs-hud-chip" id="fdbs-3d-ax">3D Ax</button>
+              <button class="fdbs-hud-chip" id="fdbs-3d-cor">3D Cor</button>
+              <button class="fdbs-hud-chip" id="fdbs-3d-sag">3D Sag</button>
+              <span class="fdbs-hud-sep"></span>
+              <button class="fdbs-hud-chip active" id="fdbs-brain-toggle" title="Toggle Translucent Whole-Brain Surface">Brain Shell</button>
+              <button class="fdbs-hud-chip" id="fdbs-annotate-mode" title="Click any nucleus or lead (or Alt+Click) to add a glassy editable annotation">Annotate</button>
+              <button class="fdbs-hud-chip" id="fdbs-drag-mode" title="Click a lead to show Tip &amp; Entry trajectory handles">Adjust Lead</button>
+            </div>
+          </div>
+
           <div class="fdbs-hud-stats" id="fdbs-stats">Initializing WebGL...</div>
           <div class="fdbs-tooltip" id="fdbs-tooltip"></div>
           <div class="fdbs-tooltip" id="fdbs-contact-ctx" style="pointer-events:auto;z-index:65;min-width:250px;max-width:340px;"></div>
@@ -392,20 +408,6 @@ function render({ model, el }) {
               <div class="fdbs-drawer-head">
                 <span>CerebelFixel · Controls</span>
                 <button class="fdbs-btn" id="fdbs-pin-drawer" style="padding:3px 10px;font-size:12px;">Pin</button>
-              </div>
-              <div class="fdbs-drawer-tools" id="fdbs-drawer-tools">
-                <button class="fdbs-hud-chip" data-cam="ant">Ant</button>
-                <button class="fdbs-hud-chip" data-cam="post">Post</button>
-                <button class="fdbs-hud-chip" data-cam="left">Left</button>
-                <button class="fdbs-hud-chip" data-cam="right">Right</button>
-                <button class="fdbs-hud-chip" data-cam="sup">Sup</button>
-                <button class="fdbs-hud-chip" data-cam="focus">Focus</button>
-                <button class="fdbs-hud-chip" id="fdbs-3d-ax">3D Ax</button>
-                <button class="fdbs-hud-chip" id="fdbs-3d-cor">3D Cor</button>
-                <button class="fdbs-hud-chip" id="fdbs-3d-sag">3D Sag</button>
-                <button class="fdbs-hud-chip active" id="fdbs-brain-toggle" title="Toggle Translucent Whole-Brain Surface">Brain Shell</button>
-                <button class="fdbs-hud-chip" id="fdbs-annotate-mode" title="Click any nucleus or lead (or Alt+Click) to add a glassy editable annotation">Annotate</button>
-                <button class="fdbs-hud-chip" id="fdbs-drag-mode" title="Click a lead to show Tip & Entry trajectory handles">Adjust Lead</button>
               </div>
               <div class="fdbs-tabs">
                 <button class="fdbs-tab active" data-tab="patient">Patient</button>
@@ -1838,8 +1840,8 @@ function render({ model, el }) {
           <button class="fdbs-btn" id="p-compare-all" style="flex:1;" ${patient.busy || !patient.mriVol ? "disabled" : ""} title="Benchmark all normalization engines on the loaded MRI (Cerebellar NMI, Cerebellar NCC, Warp &amp; Speed)">Compare All Engines</button>
         </div>
         <div class="fdbs-row" style="gap:6px;">
-          <button class="fdbs-btn fdbs-btn-qc" id="p-qc-coreg" style="flex:1;" title="Interactive Split-Wipe, Checkerboard, Edge-Contour &amp; Caliper Co-Registration QC (Post-op CT/MRI vs Pre-op MRI)">Co-Reg QC (CT ↔ MRI)</button>
-          <button class="fdbs-btn fdbs-btn-qc" id="p-qc-norm" style="flex:1;" title="Interactive Normalization QC (Warped Native MRI/CT vs MNI 7T Template, Live 3D Atlas Contours &amp; Warp Heatmap)">Norm QC (7T &amp; Atlases)</button>
+          <button class="fdbs-btn fdbs-btn-qc" id="p-qc-coreg" style="flex:1;white-space:nowrap;" title="Interactive Split-Wipe, Checkerboard, Edge-Contour &amp; Caliper Co-Registration QC (Post-op CT/MRI vs Pre-op MRI)">Co-Reg QC</button>
+          <button class="fdbs-btn fdbs-btn-qc" id="p-qc-norm" style="flex:1;white-space:nowrap;" title="Interactive Normalization QC (Warped Native MRI/CT vs MNI 7T Template, Live 3D Atlas Contours &amp; Warp Heatmap)">Norm QC</button>
         </div>
         ${patient.busy ? `<div class="fdbs-busy-banner" id="p-busy-banner"><span class="fdbs-spinner"></span><span id="p-busy-text">${patient.statusLog}</span></div>` : ""}
         <div class="fdbs-log" id="p-log" ${patient.busy ? `style="display:none;"` : ""}>${patient.statusLog}</div>
@@ -4574,6 +4576,7 @@ function render({ model, el }) {
     leads = JSON.parse(JSON.stringify(p.leads));
     leads.forEach(normalizeActiveContacts);
     activeLeadIdx = 0;
+    activeGroups = new Set();
     visibleStructCodes = new Set(p.structures);
     for (const e of structEntries) e.mesh.visible = visibleStructCodes.has(e.meta.code) && visibleHemi[e.meta.hemi];
     const c = getActiveLeadCentroid(leads[0]);
@@ -5031,6 +5034,7 @@ function render({ model, el }) {
     leads = JSON.parse(JSON.stringify(p.leads));
     leads.forEach(normalizeActiveContacts);
     activeLeadIdx = 0;
+    activeGroups = new Set();
     visibleStructCodes = new Set(p.structures);
     for (const e of structEntries) e.mesh.visible = visibleStructCodes.has(e.meta.code) && visibleHemi[e.meta.hemi];
     const c = getActiveLeadCentroid(leads[0]);
