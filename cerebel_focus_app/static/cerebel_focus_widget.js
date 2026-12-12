@@ -444,17 +444,19 @@ function render({ model, el }) {
   contactCtx.addEventListener("click", (e) => {
     e.stopPropagation();
     if (e.target.closest("[data-ctx-close]")) { closeContactCtx(); return; }
-    const rowBtn = e.target.closest("[data-nr-idx]");
-    if (!rowBtn || !activeContactCtxData) return;
-    const idx = parseInt(rowBtn.dataset.nrIdx, 10);
-    const nr = activeContactCtxData.nearRois[idx];
-    if (!nr) return;
-    if (nr.entry) {
-      visibleStructCodes.add(nr.entry.meta.code);
-      nr.entry.mesh.visible = true;
-    }
-    const { lead, contactId, cPos } = activeContactCtxData;
+    if (!activeContactCtxData) return;
+    const { lead, contactId, cPos, nearRois } = activeContactCtxData;
     selectedContactId = contactId;
+    if (e.target.closest("[data-pin-summary]")) {
+      toggleContactDistanceSummaryAnnotation(lead, contactId, cPos, nearRois);
+      closeContactCtx();
+      return;
+    }
+    const rowBtn = e.target.closest("[data-nr-idx]");
+    if (!rowBtn) return;
+    const idx = parseInt(rowBtn.dataset.nrIdx, 10);
+    const nr = nearRois[idx];
+    if (!nr) return;
     toggleContactDistanceAnnotation(lead, contactId, cPos, nr);
     closeContactCtx();
   });
@@ -848,19 +850,25 @@ function render({ model, el }) {
     return true;
   }
 
-  function toggleContactLabelAnnotation(lead, contactId, cPos) {
-    const existing = findContactAnnotation(lead.id, contactId, "contact_pin", null);
+  function toggleContactDistanceSummaryAnnotation(lead, contactId, cPos, nearRois) {
+    const existing = findContactAnnotation(lead.id, contactId, "contact_dist_summary", null);
     if (existing) {
       removeAnnotation(existing.id);
       return false;
     }
+    const top = (nearRois || findClosestNonActivatedROIs(cPos, 3)).slice(0, 3);
+    const shortLead = lead.id === "left" ? "L" : "R";
+    const summaryText = top.length
+      ? `${shortLead} · ${contactId} Distances — ` + top.map((nr) => `${nr.code}(${nr.hemi}): ${nr.distMm.toFixed(2)} mm`).join(" | ")
+      : `${shortLead} · ${contactId}: No nearby non-activated ROIs`;
+    const offsetIdx = annotations.filter((a) => a.meta?.leadId === lead.id).length;
     addAnnotation({
       pos3D: cPos,
       color: lead.color,
-      ox: 52,
-      oy: -44,
-      text: `${lead.label} · ${contactId} (${cPos[0].toFixed(1)}, ${cPos[1].toFixed(1)}, ${cPos[2].toFixed(1)}) mm`,
-      meta: { kind: "contact_pin", leadId: lead.id, contactId },
+      ox: 58 + (offsetIdx % 3) * 18,
+      oy: -52 - (offsetIdx % 3) * 26,
+      text: summaryText,
+      meta: { kind: "contact_dist_summary", leadId: lead.id, contactId },
     });
     updateAnnotationsScreen();
     if (activeTab === "localization") renderSidebar();
@@ -1820,6 +1828,17 @@ function render({ model, el }) {
           const txtEl = node.card.querySelector(".fdbs-ann-text");
           if (txtEl && document.activeElement !== txtEl) txtEl.textContent = ann.text;
         }
+      } else if (ann.meta.kind === "contact_dist_summary") {
+        const top = findClosestNonActivatedROIs(ann.pos3D, 3);
+        const shortLead = ld.id === "left" ? "L" : "R";
+        ann.text = top.length
+          ? `${shortLead} · ${ann.meta.contactId} Distances — ` + top.map((nr) => `${nr.code}(${nr.hemi}): ${nr.distMm.toFixed(2)} mm`).join(" | ")
+          : `${shortLead} · ${ann.meta.contactId}: No nearby non-activated ROIs`;
+        const node = annNodes.get(ann.id);
+        if (node) {
+          const txtEl = node.card.querySelector(".fdbs-ann-text");
+          if (txtEl && document.activeElement !== txtEl) txtEl.textContent = ann.text;
+        }
       }
     }
   }
@@ -2469,27 +2488,27 @@ function render({ model, el }) {
       `;
       tabBody.appendChild(ctrlCard);
 
-      // Interconnected Selected Contact Annotations & Nearest ROI Distances Card
+      // Interconnected Selected Contact Distance Annotations Card
       const selCObj = contactList.find((c) => c.id === selectedContactId) || contactList[0];
       const selCPos = selCObj ? selCObj.center : ac;
       const selNearRois = findClosestNonActivatedROIs(selCPos, 4);
-      const hasContactPin = Boolean(findContactAnnotation(lead.id, selectedContactId, "contact_pin", null));
+      const hasDistSummary = Boolean(findContactAnnotation(lead.id, selectedContactId, "contact_dist_summary", null));
       const leadAnnCount = annotations.filter((a) => a.meta?.leadId === lead.id && a.meta?.contactId === selectedContactId).length;
 
       const annCard = document.createElement("div");
       annCard.className = "fdbs-card";
       annCard.innerHTML = `
         <div class="fdbs-card-title">
-          <span>Contact Annotations (${lead.id === "left" ? "L" : "R"} · ${selectedContactId})</span>
+          <span>Contact Distance Annotations (${lead.id === "left" ? "L" : "R"} · ${selectedContactId})</span>
           ${leadAnnCount > 0 ? `<button class="fdbs-btn" id="fdbs-clear-c-anns" style="padding:2px 8px;font-size:10.5px;">Clear (${leadAnnCount})</button>` : `<span style="font-size:10.5px;color:var(--muted);">3D Synced</span>`}
         </div>
         <div class="fdbs-row" style="gap:4px;flex-wrap:wrap;">
           ${contactList.map((c) => `<button class="fdbs-btn ${c.id === selectedContactId ? "active" : ""}" data-ann-cid="${c.id}" style="padding:3px 7px;font-size:11px;">${c.id}</button>`).join("")}
         </div>
         <div class="fdbs-row" style="gap:6px;">
-          <button class="fdbs-btn ${hasContactPin ? "active" : ""}" id="fdbs-pin-contact-lbl" style="flex:1;font-size:11.5px;white-space:nowrap;">${hasContactPin ? `Pinned ${selectedContactId} ✓` : `Pin ${selectedContactId} Label`}</button>
+          <button class="fdbs-btn ${hasDistSummary ? "active" : ""}" id="fdbs-pin-contact-dist-sum" style="flex:1;font-size:11.5px;white-space:nowrap;">${hasDistSummary ? `Distance Card Pinned (${selectedContactId}) ✓` : `Pin ${selectedContactId} Distance Annotation`}</button>
         </div>
-        <div style="font-size:11px;color:var(--muted);margin-top:2px;">Nearest ROI Distances (click to pin/unpin draggable 3D distance):</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">Individual ROI Distance Rulers (draggable 3D connector):</div>
         <div style="display:flex;flex-direction:column;gap:4px;" id="fdbs-c-dist-list">
           ${selNearRois.length ? selNearRois.map((nr, i) => {
             const pinned = Boolean(findContactAnnotation(lead.id, selectedContactId, "contact_dist", nr.id));
@@ -2514,8 +2533,8 @@ function render({ model, el }) {
           renderSidebar();
         });
       });
-      annCard.querySelector("#fdbs-pin-contact-lbl")?.addEventListener("click", () => {
-        toggleContactLabelAnnotation(lead, selectedContactId, selCPos);
+      annCard.querySelector("#fdbs-pin-contact-dist-sum")?.addEventListener("click", () => {
+        toggleContactDistanceSummaryAnnotation(lead, selectedContactId, selCPos, selNearRois);
       });
       annCard.querySelectorAll("[data-pin-dist-idx]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -4698,23 +4717,30 @@ function render({ model, el }) {
       contactCtx.style.display = "block";
       contactCtx.style.left = `${Math.min(rect.width - 300, Math.max(8, e.clientX - rect.left + 6))}px`;
       contactCtx.style.top = `${Math.min(rect.height - 220, Math.max(8, e.clientY - rect.top + 6))}px`;
+      const hasSummaryPin = Boolean(findContactAnnotation(lead.id, ud.contactId, "contact_dist_summary", null));
       const rowsHtml = nearRois.length
-        ? nearRois.map((nr, idx) => `
-            <button type="button" data-nr-idx="${idx}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;margin-top:4px;padding:5px 8px;border-radius:7px;border:1px solid rgba(148,163,184,0.32);background:rgba(15,23,42,0.55);color:#f8fafc;cursor:pointer;font-size:11.5px;text-align:left;" title="Click to place 3D distance ruler annotation on atlas">
+        ? nearRois.map((nr, idx) => {
+            const isPinned = Boolean(findContactAnnotation(lead.id, ud.contactId, "contact_dist", nr.id));
+            return `
+            <button type="button" data-nr-idx="${idx}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;margin-top:4px;padding:5px 8px;border-radius:7px;border:1px solid ${isPinned ? "#FA4616" : "rgba(148,163,184,0.32)"};background:${isPinned ? "rgba(250,70,22,0.22)" : "rgba(15,23,42,0.55)"};color:#f8fafc;cursor:pointer;font-size:11.5px;text-align:left;" title="Click to pin/unpin draggable 3D distance ruler annotation">
               <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
                 <span style="width:8px;height:8px;border-radius:50%;background:${nr.color};flex-shrink:0;"></span>
                 <span style="overflow:hidden;text-overflow:ellipsis;">${nr.name} (${nr.hemi})</span>
               </span>
-              <span style="font-weight:700;color:#ffb199;white-space:nowrap;">${nr.distMm.toFixed(2)} mm · + Pin</span>
-            </button>`).join("")
+              <span style="font-weight:700;color:#ffb199;white-space:nowrap;">${nr.distMm.toFixed(2)} mm · ${isPinned ? "Pinned ✓" : "+ Pin"}</span>
+            </button>`;
+          }).join("")
         : `<div style="font-size:11px;color:#9db4d8;margin-top:4px;">No non-activated neighbor ROIs found</div>`;
       contactCtx.innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
           <div style="font-weight:700;color:${lead.color};font-size:12.5px;">${lead.label} · ${ud.contactId}</div>
           <button type="button" data-ctx-close="1" style="border:none;background:transparent;color:#9db4d8;cursor:pointer;font-size:14px;line-height:1;padding:0 2px;">×</button>
         </div>
-        <div style="font-size:10.5px;color:#9db4d8;margin-top:1px;">Closest Non-Activated Neighbor ROIs — click to annotate</div>
-        <div style="margin-top:4px;">${rowsHtml}</div>
+        <button type="button" data-pin-summary="1" style="width:100%;margin-top:5px;padding:5px 8px;border-radius:999px;border:1px solid #FA4616;background:${hasSummaryPin ? "#FA4616" : "rgba(250,70,22,0.24)"};color:#ffffff;font-weight:700;font-size:11.5px;cursor:pointer;">
+          ${hasSummaryPin ? "Distance Card Pinned ✓ (Click to Unpin)" : "+ Pin Draggable Distance Card to Contact"}
+        </button>
+        <div style="font-size:10.5px;color:#9db4d8;margin-top:5px;">Or pin an individual ROI distance ruler:</div>
+        <div style="margin-top:2px;">${rowsHtml}</div>
       `;
     }
   });
