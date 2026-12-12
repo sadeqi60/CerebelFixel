@@ -287,6 +287,7 @@ function render({ model, el }) {
   leads.forEach(normalizeActiveContacts);
 
   let activeLeadIdx = 0;
+  let selectedContactId = null;
   let activeTab = "patient";
   let showSlices2D = false;
   let showSlices3D = { axial: false, coronal: false, sagittal: false };
@@ -453,13 +454,8 @@ function render({ model, el }) {
       nr.entry.mesh.visible = true;
     }
     const { lead, contactId, cPos } = activeContactCtxData;
-    addAnnotation({
-      pos3D: cPos,
-      pos3DEnd: nr.closestPt,
-      color: nr.color,
-      text: `${lead.label} ${contactId} ↔ ${nr.name} (${nr.hemi}): ${nr.distMm.toFixed(2)} mm`,
-    });
-    updateAnnotationsScreen();
+    selectedContactId = contactId;
+    toggleContactDistanceAnnotation(lead, contactId, cPos, nr);
     closeContactCtx();
   });
   root.addEventListener("pointerdown", (e) => {
@@ -678,9 +674,9 @@ function render({ model, el }) {
   const annSvg = root.querySelector("#fdbs-ann-svg");
   const annNodes = new Map(); // id -> { card, line, dot }
 
-  function addAnnotation({ pos3D, pos3DEnd = null, color, text, ox = 56, oy = -48, fontSize = 13 }) {
+  function addAnnotation({ pos3D, pos3DEnd = null, color, text, ox = 56, oy = -48, fontSize = 13, meta = null }) {
     const id = `ann_${annIdSeq++}`;
-    const ann = { id, pos3D: [...pos3D], pos3DEnd: pos3DEnd ? [...pos3DEnd] : null, ox, oy, color: color || "#FA4616", text, fontSize };
+    const ann = { id, pos3D: [...pos3D], pos3DEnd: pos3DEnd ? [...pos3DEnd] : null, ox, oy, color: color || "#FA4616", text, fontSize, meta };
     annotations.push(ann);
 
     const card = document.createElement("div");
@@ -752,24 +748,38 @@ function render({ model, el }) {
 
     const txtEl = card.querySelector(".fdbs-ann-text");
     txtEl.addEventListener("input", () => { ann.text = txtEl.textContent || ""; });
-    txtEl.addEventListener("pointerdown", (e) => e.stopPropagation());
 
-    // Drag card to reposition freely
-    let dragging = false, startX = 0, startY = 0, baseOx = 0, baseOy = 0;
+    // Drag card freely from anywhere on the card (header or body, identical for ROI & contact distance annotations);
+    // click without dragging on text to edit inline.
+    let pointerDown = false, dragging = false, startX = 0, startY = 0, baseOx = 0, baseOy = 0;
     card.addEventListener("pointerdown", (e) => {
-      if (e.target === txtEl || e.target.closest("button")) return;
+      if (e.target.closest("button")) return;
       e.stopPropagation();
-      dragging = true;
+      pointerDown = true;
+      dragging = false;
       startX = e.clientX; startY = e.clientY;
       baseOx = ann.ox; baseOy = ann.oy;
-      card.setPointerCapture(e.pointerId);
+      if (e.target !== txtEl) {
+        dragging = true;
+        card.setPointerCapture(e.pointerId);
+      }
     });
     card.addEventListener("pointermove", (e) => {
+      if (!pointerDown) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!dragging && Math.hypot(dx, dy) > 4) {
+        dragging = true;
+        if (document.activeElement === txtEl) txtEl.blur();
+        try { card.setPointerCapture(e.pointerId); } catch (_) {}
+      }
       if (!dragging) return;
-      ann.ox = baseOx + (e.clientX - startX);
-      ann.oy = baseOy + (e.clientY - startY);
+      ann.ox = baseOx + dx;
+      ann.oy = baseOy + dy;
+      updateAnnotationsScreen();
     });
-    card.addEventListener("pointerup", () => { dragging = false; });
+    card.addEventListener("pointerup", () => { pointerDown = false; dragging = false; });
+    card.addEventListener("pointercancel", () => { pointerDown = false; dragging = false; });
 
     card.querySelector('[data-act="sm"]').addEventListener("click", (e) => {
       e.stopPropagation();
@@ -800,6 +810,61 @@ function render({ model, el }) {
       annNodes.delete(id);
     }
     annotations = annotations.filter((a) => a.id !== id);
+    if (activeTab === "localization") renderSidebar();
+  }
+
+  function findContactAnnotation(leadId, contactId, kind, roiId = null) {
+    return annotations.find((a) =>
+      a.meta &&
+      a.meta.kind === kind &&
+      a.meta.leadId === leadId &&
+      a.meta.contactId === contactId &&
+      (roiId === null || a.meta.roiId === roiId)
+    );
+  }
+
+  function toggleContactDistanceAnnotation(lead, contactId, cPos, nr) {
+    const existing = findContactAnnotation(lead.id, contactId, "contact_dist", nr.id);
+    if (existing) {
+      removeAnnotation(existing.id);
+      return false;
+    }
+    if (nr.entry) {
+      visibleStructCodes.add(nr.entry.meta.code);
+      nr.entry.mesh.visible = true;
+    }
+    const offsetIdx = annotations.filter((a) => a.meta?.leadId === lead.id).length;
+    addAnnotation({
+      pos3D: cPos,
+      pos3DEnd: nr.closestPt,
+      color: nr.color,
+      ox: 58 + (offsetIdx % 3) * 18,
+      oy: -52 - (offsetIdx % 3) * 26,
+      text: `${lead.label} ${contactId} ↔ ${nr.name} (${nr.hemi}): ${nr.distMm.toFixed(2)} mm`,
+      meta: { kind: "contact_dist", leadId: lead.id, contactId, roiId: nr.id, roiCode: nr.code },
+    });
+    updateAnnotationsScreen();
+    if (activeTab === "localization") renderSidebar();
+    return true;
+  }
+
+  function toggleContactLabelAnnotation(lead, contactId, cPos) {
+    const existing = findContactAnnotation(lead.id, contactId, "contact_pin", null);
+    if (existing) {
+      removeAnnotation(existing.id);
+      return false;
+    }
+    addAnnotation({
+      pos3D: cPos,
+      color: lead.color,
+      ox: 52,
+      oy: -44,
+      text: `${lead.label} · ${contactId} (${cPos[0].toFixed(1)}, ${cPos[1].toFixed(1)}, ${cPos[2].toFixed(1)}) mm`,
+      meta: { kind: "contact_pin", leadId: lead.id, contactId },
+    });
+    updateAnnotationsScreen();
+    if (activeTab === "localization") renderSidebar();
+    return true;
   }
 
   function clearAllAnnotations() {
@@ -1734,9 +1799,35 @@ function render({ model, el }) {
 
   let qcInspector = null;
 
+  function syncContactAnnotationsToLeads() {
+    for (const ann of annotations) {
+      if (!ann.meta || !ann.meta.leadId || !ann.meta.contactId) continue;
+      const ld = leads.find((l) => l.id === ann.meta.leadId);
+      if (!ld) continue;
+      const { list } = getLeadContacts(ld);
+      const cObj = list.find((c) => c.id === ann.meta.contactId);
+      if (!cObj) continue;
+      ann.pos3D = [...cObj.center];
+      if (ann.meta.kind === "contact_dist" && ann.pos3DEnd) {
+        const d = Math.hypot(
+          ann.pos3D[0] - ann.pos3DEnd[0],
+          ann.pos3D[1] - ann.pos3DEnd[1],
+          ann.pos3D[2] - ann.pos3DEnd[2]
+        );
+        ann.text = ann.text.replace(/:\s*[\d.]+\s*mm$/, `: ${d.toFixed(2)} mm`);
+        const node = annNodes.get(ann.id);
+        if (node) {
+          const txtEl = node.card.querySelector(".fdbs-ann-text");
+          if (txtEl && document.activeElement !== txtEl) txtEl.textContent = ann.text;
+        }
+      }
+    }
+  }
+
   function updateAll(syncToPython = false) {
     rebuildLeads3D();
     rebuildStereotacticHandles();
+    syncContactAnnotationsToLeads();
     computeLocalizationAndConnectomics(syncToPython);
     updateMRISlices();
     if (qcInspector) qcInspector.refreshIfOpen();
@@ -2320,7 +2411,10 @@ function render({ model, el }) {
     if (activeTab === "localization") {
       const lead = leads[activeLeadIdx];
       const activeSet = new Set(normalizeActiveContacts(lead));
-      const { spec } = getLeadContacts(lead);
+      const { spec, list: contactList } = getLeadContacts(lead);
+      if (!selectedContactId || !contactList.some((c) => c.id === selectedContactId)) {
+        selectedContactId = lead.activeContacts[0] || (contactList[0] ? contactList[0].id : "C0");
+      }
       const ac = getActiveLeadCentroid(lead);
 
       // Build visual electrode contact matrix (proximal C3 top -> distal C0 bottom)
@@ -2374,6 +2468,65 @@ function render({ model, el }) {
         <div class="fdbs-slider-row"><span class="fdbs-math">r<sub>VTA</sub> (mm)</span><input type="range" id="s-vta" min="0.8" max="5.5" step="0.1" value="${lead.vtaRadiusMm}"/><span class="fdbs-val" id="v-vta">${lead.vtaRadiusMm.toFixed(1)} mm</span></div>
       `;
       tabBody.appendChild(ctrlCard);
+
+      // Interconnected Selected Contact Annotations & Nearest ROI Distances Card
+      const selCObj = contactList.find((c) => c.id === selectedContactId) || contactList[0];
+      const selCPos = selCObj ? selCObj.center : ac;
+      const selNearRois = findClosestNonActivatedROIs(selCPos, 4);
+      const hasContactPin = Boolean(findContactAnnotation(lead.id, selectedContactId, "contact_pin", null));
+      const leadAnnCount = annotations.filter((a) => a.meta?.leadId === lead.id && a.meta?.contactId === selectedContactId).length;
+
+      const annCard = document.createElement("div");
+      annCard.className = "fdbs-card";
+      annCard.innerHTML = `
+        <div class="fdbs-card-title">
+          <span>Contact Annotations (${lead.id === "left" ? "L" : "R"} · ${selectedContactId})</span>
+          ${leadAnnCount > 0 ? `<button class="fdbs-btn" id="fdbs-clear-c-anns" style="padding:2px 8px;font-size:10.5px;">Clear (${leadAnnCount})</button>` : `<span style="font-size:10.5px;color:var(--muted);">3D Synced</span>`}
+        </div>
+        <div class="fdbs-row" style="gap:4px;flex-wrap:wrap;">
+          ${contactList.map((c) => `<button class="fdbs-btn ${c.id === selectedContactId ? "active" : ""}" data-ann-cid="${c.id}" style="padding:3px 7px;font-size:11px;">${c.id}</button>`).join("")}
+        </div>
+        <div class="fdbs-row" style="gap:6px;">
+          <button class="fdbs-btn ${hasContactPin ? "active" : ""}" id="fdbs-pin-contact-lbl" style="flex:1;font-size:11.5px;white-space:nowrap;">${hasContactPin ? `Pinned ${selectedContactId} ✓` : `Pin ${selectedContactId} Label`}</button>
+        </div>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">Nearest ROI Distances (click to pin/unpin draggable 3D distance):</div>
+        <div style="display:flex;flex-direction:column;gap:4px;" id="fdbs-c-dist-list">
+          ${selNearRois.length ? selNearRois.map((nr, i) => {
+            const pinned = Boolean(findContactAnnotation(lead.id, selectedContactId, "contact_dist", nr.id));
+            return `
+              <div class="fdbs-row" style="gap:6px;">
+                <span style="display:inline-flex;align-items:center;gap:5px;min-width:0;flex:1;overflow:hidden;">
+                  <span class="fdbs-dot" style="background:${nr.color};flex-shrink:0;"></span>
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;">${nr.name} (${nr.hemi})</span>
+                </span>
+                <span class="fdbs-math" style="font-size:11.5px;white-space:nowrap;">${nr.distMm.toFixed(2)} mm</span>
+                <button class="fdbs-btn ${pinned ? "active" : ""}" data-pin-dist-idx="${i}" style="padding:3px 8px;font-size:10.5px;white-space:nowrap;">${pinned ? "Pinned ✓" : "Pin Dist"}</button>
+              </div>
+            `;
+          }).join("") : `<div style="font-size:11.5px;color:var(--muted);">No non-activated neighbor ROIs found.</div>`}
+        </div>
+      `;
+      tabBody.appendChild(annCard);
+
+      annCard.querySelectorAll("[data-ann-cid]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          selectedContactId = btn.dataset.annCid;
+          renderSidebar();
+        });
+      });
+      annCard.querySelector("#fdbs-pin-contact-lbl")?.addEventListener("click", () => {
+        toggleContactLabelAnnotation(lead, selectedContactId, selCPos);
+      });
+      annCard.querySelectorAll("[data-pin-dist-idx]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const nr = selNearRois[parseInt(btn.dataset.pinDistIdx, 10)];
+          if (nr) toggleContactDistanceAnnotation(lead, selectedContactId, selCPos, nr);
+        });
+      });
+      annCard.querySelector("#fdbs-clear-c-anns")?.addEventListener("click", () => {
+        const toDel = annotations.filter((a) => a.meta?.leadId === lead.id && a.meta?.contactId === selectedContactId).map((a) => a.id);
+        toDel.forEach(removeAnnotation);
+      });
 
       const ovCard = document.createElement("div");
       ovCard.className = "fdbs-card";
@@ -2430,6 +2583,7 @@ function render({ model, el }) {
       ctrlCard.querySelectorAll("[data-cid]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const cid = btn.dataset.cid;
+          selectedContactId = cid;
           const idx = lead.activeContacts.indexOf(cid);
           if (idx >= 0) {
             if (lead.activeContacts.length > 1) lead.activeContacts.splice(idx, 1);
