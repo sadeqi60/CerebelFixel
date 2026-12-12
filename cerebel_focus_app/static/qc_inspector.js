@@ -85,8 +85,34 @@ function computeSobelEdges(gray, w, h) {
  * (Post-op CT vs Pre-op MRI). Avoids false 6-7mm edge errors caused by bright CT skull/metal
  * streaks having no counterpart in T1 MRI, while faithfully detecting real anatomical shifts.
  */
-function computeCrossModalNmiShift(grayA, grayB, w, h, spU, spV) {
-  const bins = 16;
+function computeCrossModalNmiShift(rawA, rawB, w, h, spU, spV) {
+  // Compute robust p2..p98 intensity normalization directly on raw (un-contrasted) slice pixels
+  // so low-HU brain parenchyma in CT (-200..2200 HU windowed u8) is never clipped to zero!
+  const valsA = [], valsB = [];
+  for (let i = 0; i < w * h; i++) {
+    const a = rawA[i], b = rawB[i];
+    if (a > 6) valsA.push(a);
+    if (b > 2 && b < 210) valsB.push(b); // exclude air & bright CT metal streaks (>1800 HU)
+  }
+  if (valsA.length < 60 || valsB.length < 60) {
+    return { ncc: 0, edgeNcc: 1, meanDevMm: 0, hd95Mm: 0, edgeOverlapPct: 0, sliceNmi: 1, valid: false };
+  }
+  valsA.sort((x, y) => x - y);
+  valsB.sort((x, y) => x - y);
+  const aLo = valsA[Math.floor(valsA.length * 0.02)];
+  const aHi = Math.max(aLo + 4, valsA[Math.floor(valsA.length * 0.98)]);
+  const bLo = valsB[Math.floor(valsB.length * 0.02)];
+  const bHi = Math.max(bLo + 4, valsB[Math.floor(valsB.length * 0.98)]);
+
+  const bins = 12;
+  const binA = new Int8Array(w * h);
+  const binB = new Int8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    const a = rawA[i], b = rawB[i];
+    binA[i] = a > 6 ? clamp(Math.floor(((a - aLo) / (aHi - aLo)) * bins), 0, bins - 1) : -1;
+    binB[i] = (b > 2 && b < 210) ? clamp(Math.floor(((b - bLo) / (bHi - bLo)) * bins), 0, bins - 1) : -1;
+  }
+
   const hist = new Float32Array(bins * bins);
   const hxArr = new Float32Array(bins);
   const hyArr = new Float32Array(bins);
@@ -98,22 +124,20 @@ function computeCrossModalNmiShift(grayA, grayB, w, h, spU, spV) {
     let cnt = 0;
     const y0 = Math.max(2, 2 - dv), y1 = Math.min(h - 2, h - 2 - dv);
     const x0 = Math.max(2, 2 - du), x1 = Math.min(w - 2, w - 2 - du);
-    for (let y = y0; y < y1; y += 2) {
+    for (let y = y0; y < y1; y++) {
       const rA = y * w;
       const rB = (y + dv) * w;
-      for (let x = x0; x < x1; x += 2) {
-        const a = grayA[rA + x];
-        const b = grayB[rB + x + du];
-        if (a <= 12 || b <= 8 || b >= 228) continue; // mask background & CT metal streaks
-        const bi = Math.min(bins - 1, (a * bins) >> 8);
-        const bj = Math.min(bins - 1, (b * bins) >> 8);
+      for (let x = x0; x < x1; x++) {
+        const bi = binA[rA + x];
+        const bj = binB[rB + x + du];
+        if (bi < 0 || bj < 0) continue;
         hist[bi * bins + bj] += 1;
         hxArr[bi] += 1;
         hyArr[bj] += 1;
         cnt++;
       }
     }
-    if (cnt < 30) return 1.0;
+    if (cnt < 60) return 1.0;
     const inv = 1.0 / cnt;
     let hx = 0, hy = 0, hxy = 0;
     for (let i = 0; i < bins; i++) {
@@ -151,10 +175,11 @@ function computeCrossModalNmiShift(grayA, grayB, w, h, spU, spV) {
   const dV = vL - 2 * bestNmi + vR;
   if (dV < -1e-6) subV += clamp(0.5 * (vL - vR) / dV, -0.5, 0.5);
 
-  // If gain over zero-shift is negligible (<0.002 NMI), treat as sub-pixel aligned
-  const gain = bestNmi - nmi0;
-  const effU = gain < 0.002 ? subU * 0.25 : subU;
-  const effV = gain < 0.002 ? subV * 0.25 : subV;
+  // Smooth noise-floor suppression: if NMI gain over zero-shift is tiny (<0.008), attenuate noise jitter
+  const gain = Math.max(0, bestNmi - nmi0);
+  const confWeight = clamp((gain - 0.002) / 0.010, 0, 1);
+  const effU = subU * confWeight;
+  const effV = subV * confWeight;
   const shiftMm = Math.hypot(effU * spU, effV * spV);
   const maxAxisMm = Math.max(Math.abs(effU * spU), Math.abs(effV * spV));
   const alignPct = clamp(100 - shiftMm * 14, 0, 100);
@@ -525,31 +550,38 @@ export function createQCInspector({
     else { w = ny; h = nz; }
 
     const out = new Uint8Array(w * h);
-    if (!vol) return { data: out, w, h };
+    const raw = new Uint8Array(w * h);
+    if (!vol) return { data: out, raw, w, h };
 
     if (planeType === "ax") {
       for (let y = 0; y < ny; y++) {
         const dstRow = (ny - 1 - y) * nx;
         for (let x = 0; x < nx; x++) {
-          out[dstRow + x] = applyContrast(vol[(x * ny + y) * nz + iz]);
+          const rv = vol[(x * ny + y) * nz + iz];
+          raw[dstRow + x] = rv;
+          out[dstRow + x] = applyContrast(rv);
         }
       }
     } else if (planeType === "cor") {
       for (let z = 0; z < nz; z++) {
         const dstRow = (nz - 1 - z) * nx;
         for (let x = 0; x < nx; x++) {
-          out[dstRow + x] = applyContrast(vol[(x * ny + iy) * nz + z]);
+          const rv = vol[(x * ny + iy) * nz + z];
+          raw[dstRow + x] = rv;
+          out[dstRow + x] = applyContrast(rv);
         }
       }
     } else {
       for (let z = 0; z < nz; z++) {
         const dstRow = (nz - 1 - z) * ny;
         for (let y = 0; y < ny; y++) {
-          out[dstRow + y] = applyContrast(vol[(ix * ny + y) * nz + z]);
+          const rv = vol[(ix * ny + y) * nz + z];
+          raw[dstRow + y] = rv;
+          out[dstRow + y] = applyContrast(rv);
         }
       }
     }
-    return { data: out, w, h };
+    return { data: out, raw, w, h };
   }
 
   function renderPlane(canvas, planeType, vols) {
@@ -567,9 +599,13 @@ export function createQCInspector({
       : planeType === "cor" ? orig[1] + st.iy * sp[1]
       : orig[0] + st.ix * sp[0];
 
-    // Quantitative metrics for this slice (modality-invariant NMI shift for Co-Reg, edge Chamfer for Norm)
+    // Quantitative metrics for this slice (modality-invariant raw-intensity NMI shift for Co-Reg, edge Chamfer for Norm)
     const metrics = (volA && volB)
-      ? computeSliceDeviationMetrics(sA.data, sB.data, w, h, spU, spV, st.edgeThresh, st.domain === "coreg")
+      ? computeSliceDeviationMetrics(
+          st.domain === "coreg" ? sA.raw : sA.data,
+          st.domain === "coreg" ? sB.raw : sB.data,
+          w, h, spU, spV, st.edgeThresh, st.domain === "coreg"
+        )
       : { ncc: 0, edgeNcc: 0, meanDevMm: 0, hd95Mm: 0, edgeOverlapPct: 0, valid: false };
     st.lastMetrics[planeType] = metrics;
 
