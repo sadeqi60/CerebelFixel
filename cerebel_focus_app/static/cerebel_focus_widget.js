@@ -227,8 +227,13 @@ function makeGlowSpriteTexture() {
 function render({ model, el }) {
   const tStart = performance.now();
 
-  const meshesMeta = model.get("meshes_meta")?.structures || [];
-  const tractsMeta = model.get("tracts_meta")?.tracts || [];
+  const rawMeshesMeta = model.get("meshes_meta")?.structures || [];
+  const meshesMeta = rawMeshesMeta.filter((s) => !s.atlas || s.atlas === "focus_nuclei");
+  const tractsMeta = [...(model.get("tracts_meta")?.tracts || [])];
+  const atlasCatalog = model.get("atlas_catalog")?.atlases || [];
+  const loadedAtlases = new Set(["focus_nuclei"]);
+  const loadingAtlases = new Set();
+  const structKey = (s) => s.key || (s.atlas && s.atlas !== "focus_nuclei" ? `${s.atlas}:${s.code}` : s.code);
   const mriMeta = model.get("mri_meta") || {};
   const brainMeta = model.get("brain_meta") || {};
   const mniRefMeta = model.get("mni_ref_meta") || {};
@@ -306,12 +311,9 @@ function render({ model, el }) {
   let atlasOpacity = 0.52;
   let tractsMode = "activated";
   let activeGroups = new Set();
-  let visibleTractIds = new Set();
-  let selectedTractGroupFilter = "all";
-  let activatedTractsOnlyOnLoad = true;
-  let tractFilterStatus = "";
   let visibleStructCodes = new Set(CLINICAL_PRESETS["Ataxia — Dentate Nucleus (Bilateral)"].structures);
-  let selectedAtlasFilter = "all";
+  let atlasCatFilter = "All";
+  let atlasLibSearch = "";
   let contactRoisOnlyOnLoad = true;
   let atlasFilterStatus = "";
   let visibleHemi = { lh: true, rh: true, midline: true };
@@ -832,7 +834,7 @@ function render({ model, el }) {
       return false;
     }
     if (nr.entry) {
-      visibleStructCodes.add(nr.entry.meta.code);
+      visibleStructCodes.add(structKey(nr.entry.meta));
       nr.entry.mesh.visible = true;
     }
     const offsetIdx = annotations.filter((a) => a.meta?.leadId === lead.id).length;
@@ -983,45 +985,50 @@ function render({ model, el }) {
     brainGroup.add(brainShellMesh);
   }
 
-  // ---- Build Atlas Meshes ----
+  // ---- Build Atlas Meshes (Default FOCUS + Lazy-Loaded Cerebellar Atlases) ----
   const structEntries = [];
   const meshList = [];
-  for (const s of meshesMeta) {
-    const needBytes = Math.max(
-      s.vOff + s.nVerts * 12,
-      s.nOff + s.nVerts * 12,
-      s.fOff + s.nFaces * 12,
-      s.pOff + s.nPts * 12
-    );
-    if (meshesU8.byteLength < needBytes) {
-      throw new Error(`atlas_meshes.bin is incomplete (${meshesU8.byteLength} bytes, need ≥ ${needBytes} for ${s.id}). Run from the CerebelFixel root using 'python serve.py'.`);
+  function addStructuresFromPack(structs, binU8, makeVisible = false) {
+    for (const s of structs) {
+      const needBytes = Math.max(
+        s.vOff + s.nVerts * 12,
+        s.nOff + s.nVerts * 12,
+        s.fOff + s.nFaces * 12,
+        s.pOff + s.nPts * 12
+      );
+      if (binU8.byteLength < needBytes) {
+        throw new Error(`Atlas binary is incomplete (${binU8.byteLength} bytes, need ≥ ${needBytes} for ${s.id}).`);
+      }
+      const verts = new Float32Array(binU8.buffer, binU8.byteOffset + s.vOff, s.nVerts * 3);
+      const norms = new Float32Array(binU8.buffer, binU8.byteOffset + s.nOff, s.nVerts * 3);
+      const faces = new Uint32Array(binU8.buffer, binU8.byteOffset + s.fOff, s.nFaces * 3);
+      const pts = new Float32Array(binU8.buffer, binU8.byteOffset + s.pOff, s.nPts * 3);
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(verts, 3));
+      geo.setAttribute("normal", new THREE.BufferAttribute(norms, 3));
+      geo.setIndex(new THREE.BufferAttribute(faces, 1));
+
+      const mat = new THREE.MeshPhongMaterial({
+        color: new THREE.Color(s.color),
+        transparent: true,
+        opacity: atlasOpacity,
+        shininess: 70,
+        specular: new THREE.Color(0x64748b),
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.userData = { kind: "atlas", struct: s };
+      const sk = structKey(s);
+      if (makeVisible) visibleStructCodes.add(sk);
+      mesh.visible = visibleStructCodes.has(sk) && (visibleHemi[s.hemi] !== false);
+      atlasGroup.add(mesh);
+      meshList.push(mesh);
+      structEntries.push({ meta: s, mesh, mat, pts });
     }
-    const verts = new Float32Array(meshesU8.buffer, meshesU8.byteOffset + s.vOff, s.nVerts * 3);
-    const norms = new Float32Array(meshesU8.buffer, meshesU8.byteOffset + s.nOff, s.nVerts * 3);
-    const faces = new Uint32Array(meshesU8.buffer, meshesU8.byteOffset + s.fOff, s.nFaces * 3);
-    const pts = new Float32Array(meshesU8.buffer, meshesU8.byteOffset + s.pOff, s.nPts * 3);
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(verts, 3));
-    geo.setAttribute("normal", new THREE.BufferAttribute(norms, 3));
-    geo.setIndex(new THREE.BufferAttribute(faces, 1));
-
-    const mat = new THREE.MeshPhongMaterial({
-      color: new THREE.Color(s.color),
-      transparent: true,
-      opacity: atlasOpacity,
-      shininess: 70,
-      specular: new THREE.Color(0x64748b),
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.userData = { kind: "atlas", struct: s };
-    mesh.visible = visibleStructCodes.has(s.code) && visibleHemi[s.hemi];
-    atlasGroup.add(mesh);
-    meshList.push(mesh);
-    structEntries.push({ meta: s, mesh, mat, pts });
   }
+  addStructuresFromPack(meshesMeta, meshesU8, false);
 
   // Helper: test whether a cerebellar structure entry contains or touches any enabled lead contact
   function getAllEnabledContactPts() {
@@ -1061,71 +1068,173 @@ function render({ model, el }) {
     let hitCount = 0;
     for (const en of structEntries) {
       if (onlyAtlasId && en.meta.atlas !== onlyAtlasId) continue;
+      const sk = structKey(en.meta);
       const hit = structureContainsContacts(en, cPts);
       if (hit) {
-        visibleStructCodes.add(en.meta.code);
-        en.mesh.visible = visibleHemi[en.meta.hemi];
+        visibleStructCodes.add(sk);
+        en.mesh.visible = visibleHemi[en.meta.hemi] !== false;
         hitCount++;
       } else {
-        visibleStructCodes.delete(en.meta.code);
+        visibleStructCodes.delete(sk);
         en.mesh.visible = false;
       }
     }
     return hitCount;
   }
 
-  // ---- Build Connectome Streamlines ----
+  // ---- Build Connectome Streamlines (Default FOCUS + Lazy-Loaded Tract Atlases) ----
   const tractEntries = [];
-  for (const t of tractsMeta) {
-    const nLines = t.nLines;
-    const nPts = t.nPts;
-    const raw = new Float32Array(tractsU8.buffer, tractsU8.byteOffset + t.offset, nLines * nPts * 3);
+  function addTractsFromPack(tList, binU8, atlasSlug = "focus_nuclei") {
+    for (const t of tList) {
+      if (!t.atlas) t.atlas = atlasSlug;
+      const nLines = t.nLines;
+      const nPts = t.nPts;
+      const raw = new Float32Array(binU8.buffer, binU8.byteOffset + t.offset, nLines * nPts * 3);
 
-    const nSegs = nLines * (nPts - 1);
-    const segPos = new Float32Array(nSegs * 2 * 3);
-    const segCol = new Float32Array(nSegs * 2 * 3);
-    const baseColor = new THREE.Color(t.color);
+      const nSegs = nLines * (nPts - 1);
+      const segPos = new Float32Array(nSegs * 2 * 3);
+      const segCol = new Float32Array(nSegs * 2 * 3);
+      const baseColor = new THREE.Color(t.color);
 
-    let w = 0;
-    for (let l = 0; l < nLines; l++) {
-      const baseOff = l * nPts * 3;
-      for (let p = 0; p < nPts - 1; p++) {
-        const i0 = baseOff + p * 3;
-        const i1 = i0 + 3;
-        segPos[w] = raw[i0]; segPos[w + 1] = raw[i0 + 1]; segPos[w + 2] = raw[i0 + 2];
-        segCol[w] = baseColor.r; segCol[w + 1] = baseColor.g; segCol[w + 2] = baseColor.b;
-        w += 3;
-        segPos[w] = raw[i1]; segPos[w + 1] = raw[i1 + 1]; segPos[w + 2] = raw[i1 + 2];
-        segCol[w] = baseColor.r; segCol[w + 1] = baseColor.g; segCol[w + 2] = baseColor.b;
-        w += 3;
+      let w = 0;
+      for (let l = 0; l < nLines; l++) {
+        const baseOff = l * nPts * 3;
+        for (let p = 0; p < nPts - 1; p++) {
+          const i0 = baseOff + p * 3;
+          const i1 = i0 + 3;
+          segPos[w] = raw[i0]; segPos[w + 1] = raw[i0 + 1]; segPos[w + 2] = raw[i0 + 2];
+          segCol[w] = baseColor.r; segCol[w + 1] = baseColor.g; segCol[w + 2] = baseColor.b;
+          w += 3;
+          segPos[w] = raw[i1]; segPos[w + 1] = raw[i1 + 1]; segPos[w + 2] = raw[i1 + 2];
+          segCol[w] = baseColor.r; segCol[w + 1] = baseColor.g; segCol[w + 2] = baseColor.b;
+          w += 3;
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(segPos, 3));
+      const colAttr = new THREE.BufferAttribute(segCol, 3);
+      geo.setAttribute("color", colAttr);
+
+      const mat = new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.8,
+        depthWrite: false,
+      });
+      const lines = new THREE.LineSegments(geo, mat);
+      lines.visible = false;
+      tractsGroup.add(lines);
+      tractEntries.push({
+        meta: t,
+        raw,
+        lines,
+        geo,
+        colAttr,
+        baseColor,
+        activatedLineIndices: [],
+        activatedCount: 0,
+        activatedPct: 0,
+      });
+    }
+  }
+  addTractsFromPack(tractsMeta, tractsU8, "focus_nuclei");
+
+  // ---- Dynamic On-Demand Lazy Loader for Cerebellar Atlas Library ----
+  async function loadAtlasPack(slug) {
+    if (loadedAtlases.has(slug) || loadingAtlases.has(slug)) return;
+    const catItem = atlasCatalog.find((a) => a.slug === slug);
+    if (!catItem) return;
+    loadingAtlases.add(slug);
+    renderSidebar();
+    try {
+      const base = new URL("../cache/atlases/", import.meta.url).href;
+      if (catItem.nStructures > 0) {
+        const [metaResp, binResp] = await Promise.all([
+          fetch(`${base}${slug}.json`),
+          fetch(`${base}${slug}.bin`),
+        ]);
+        if (!metaResp.ok || !binResp.ok) throw new Error(`HTTP error loading ${slug}`);
+        const metaJson = await metaResp.json();
+        const binU8 = new Uint8Array(await binResp.arrayBuffer());
+        const structs = metaJson.structures || [];
+        meshesMeta.push(...structs);
+        addStructuresFromPack(structs, binU8, !contactRoisOnlyOnLoad);
+        if (contactRoisOnlyOnLoad) {
+          const hits = filterVisibleToLeadContacts(slug);
+          atlasFilterStatus = `<b>${catItem.name}</b>: showing <b>${hits}</b> / ${structs.length} ROIs containing lead contacts.`;
+        } else {
+          atlasFilterStatus = `<b>${catItem.name}</b>: loaded all ${structs.length} ROIs.`;
+        }
+      }
+      if (catItem.nTracts > 0) {
+        const [tMetaR, tBinR] = await Promise.all([
+          fetch(`${base}${slug}_tracts.json`),
+          fetch(`${base}${slug}_tracts.bin`),
+        ]);
+        if (tMetaR.ok && tBinR.ok) {
+          const tJson = await tMetaR.json();
+          const tBin = new Uint8Array(await tBinR.arrayBuffer());
+          const tList = tJson.tracts || [];
+          tractsMeta.push(...tList);
+          addTractsFromPack(tList, tBin, slug);
+          for (const t of tList) activeGroups.add(t.group);
+          if (catItem.nStructures === 0) {
+            atlasFilterStatus = `<b>${catItem.name}</b>: loaded ${tList.length} tract bundles (enabled in Tracts tab).`;
+          }
+        }
+      }
+      loadedAtlases.add(slug);
+      computeLocalizationAndConnectomics(true);
+      if (qcInspector) qcInspector.refreshIfOpen();
+    } catch (err) {
+      console.error("Failed to lazy-load cerebellar atlas:", slug, err);
+      atlasFilterStatus = `Failed to load <b>${catItem.name}</b>: ${err.message}`;
+    } finally {
+      loadingAtlases.delete(slug);
+      renderSidebar();
+    }
+  }
+
+  function unloadAtlasPack(slug) {
+    if (slug === "focus_nuclei" || !loadedAtlases.has(slug)) return;
+    for (let i = structEntries.length - 1; i >= 0; i--) {
+      if (structEntries[i].meta.atlas === slug) {
+        const en = structEntries[i];
+        atlasGroup.remove(en.mesh);
+        en.mesh.geometry.dispose();
+        en.mat.dispose();
+        const mlIdx = meshList.indexOf(en.mesh);
+        if (mlIdx >= 0) meshList.splice(mlIdx, 1);
+        visibleStructCodes.delete(structKey(en.meta));
+        structEntries.splice(i, 1);
       }
     }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(segPos, 3));
-    const colAttr = new THREE.BufferAttribute(segCol, 3);
-    geo.setAttribute("color", colAttr);
-
-    const mat = new THREE.LineBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.8,
-      depthWrite: false,
-    });
-    const lines = new THREE.LineSegments(geo, mat);
-    lines.visible = false;
-    tractsGroup.add(lines);
-    tractEntries.push({
-      meta: t,
-      raw,
-      lines,
-      geo,
-      colAttr,
-      baseColor,
-      activatedLineIndices: [],
-      activatedCount: 0,
-      activatedPct: 0,
-    });
+    for (let i = meshesMeta.length - 1; i >= 0; i--) {
+      if (meshesMeta[i].atlas === slug) meshesMeta.splice(i, 1);
+    }
+    const removedGroups = new Set();
+    for (let i = tractEntries.length - 1; i >= 0; i--) {
+      if (tractEntries[i].meta.atlas === slug) {
+        const te = tractEntries[i];
+        removedGroups.add(te.meta.group);
+        tractsGroup.remove(te.lines);
+        te.geo.dispose();
+        te.lines.material.dispose();
+        tractEntries.splice(i, 1);
+      }
+    }
+    for (let i = tractsMeta.length - 1; i >= 0; i--) {
+      if (tractsMeta[i].atlas === slug) tractsMeta.splice(i, 1);
+    }
+    for (const g of removedGroups) {
+      if (!tractsMeta.some((t) => t.group === g)) activeGroups.delete(g);
+    }
+    loadedAtlases.delete(slug);
+    atlasFilterStatus = `Unloaded atlas pack (<b>${slug}</b>).`;
+    computeLocalizationAndConnectomics(true);
+    if (qcInspector) qcInspector.refreshIfOpen();
+    renderSidebar();
   }
 
   // ---- Dynamic Neural Signal FX (Traveling Action-Potential Pulses + E-Field Ripples) ----
@@ -1710,7 +1819,7 @@ function render({ model, el }) {
     const tractHits = [];
     for (const te of tractEntries) {
       const t = te.meta;
-      const inGroup = visibleTractIds.has(t.id) && (visibleHemi[t.hemi] !== false);
+      const inGroup = activeGroups.has(t.group) && (visibleHemi[t.hemi] !== false);
       let bboxHit = false;
       for (const v of lobes) {
         const dx = Math.max(t.bbox[0][0] - v.center[0], 0, v.center[0] - t.bbox[1][0]);
@@ -3092,112 +3201,33 @@ function render({ model, el }) {
 
     } else if (activeTab === "connectomics") {
       const allGroups = [...new Set(tractsMeta.map((t) => t.group))];
-      const actCountById = Object.fromEntries(tractEntries.map((te) => [te.meta.id, te.activatedCount || 0]));
-      const actPctById = Object.fromEntries(tractEntries.map((te) => [te.meta.id, te.activatedPct || 0]));
-
-      const optCard = document.createElement("div");
-      optCard.className = "fdbs-card";
-      optCard.innerHTML = `
-        <div class="fdbs-card-title"><span>Connectomic Fiber Filtering</span><span>${tractsMeta.length} Tracts</span></div>
-        <div class="fdbs-row" style="gap:6px;">
-          <button class="fdbs-btn ${tractsMode === "activated" ? "active" : ""}" id="tm-act" style="flex:1;font-size:12px;">Activated Only</button>
-          <button class="fdbs-btn ${tractsMode === "all" ? "active" : ""}" id="tm-all" style="flex:1;font-size:12px;">All Selected</button>
+      const modeCard = document.createElement("div");
+      modeCard.className = "fdbs-card";
+      modeCard.innerHTML = `
+        <div class="fdbs-card-title">
+          <span>Connectomic Fiber Filtering</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span style="font-size:11px;opacity:0.85;">${tractsMeta.length} Tracts</span>
+            <button class="fdbs-btn" id="tm-grp-all" style="padding:2px 7px;font-size:10.5px;">All</button>
+            <button class="fdbs-btn" id="tm-grp-clear" style="padding:2px 7px;font-size:10.5px;">Clear</button>
+          </div>
         </div>
-        <div class="fdbs-row" style="padding-top:2px;">
-          <label class="fdbs-item-check"><input type="checkbox" id="th-lh" ${visibleHemi.lh ? "checked" : ""}/> Left</label>
-          <label class="fdbs-item-check"><input type="checkbox" id="th-rh" ${visibleHemi.rh ? "checked" : ""}/> Right</label>
-          <label class="fdbs-item-check"><input type="checkbox" id="th-mid" ${visibleHemi.midline ? "checked" : ""}/> Vermis / Mid</label>
+        <div class="fdbs-row">
+          <button class="fdbs-btn ${tractsMode === "activated" ? "active" : ""}" id="tm-act" style="flex:1;">Activated Only</button>
+          <button class="fdbs-btn ${tractsMode === "all" ? "active" : ""}" id="tm-all" style="flex:1;">All Selected</button>
         </div>
-        <label class="fdbs-item-check" title="When toggling a pathway group, automatically show only tracts intersecting the active VTA">
-          <input type="checkbox" id="fdbs-act-tracts-only" ${activatedTractsOnlyOnLoad ? "checked" : ""}/>
-          <span>Auto-show only tracts intersecting active VTA</span>
-        </label>
-        <div class="fdbs-row" style="gap:6px;">
-          <button class="fdbs-btn active" id="fdbs-filter-act-tracts" style="flex:1;font-size:12px;">Show Activated Tracts</button>
-          <button class="fdbs-btn" id="fdbs-show-all-tracts" style="font-size:12px;">Show All</button>
-        </div>
-        ${tractFilterStatus ? `<div class="fdbs-log" style="font-size:11.5px;">${tractFilterStatus}</div>` : ""}
-      `;
-      tabBody.appendChild(optCard);
-
-      // Pathway Group Quick Toggle Card (identical behavior to Cerebellar Atlases card)
-      const groupCard = document.createElement("div");
-      groupCard.className = "fdbs-card";
-      groupCard.innerHTML = `
-        <div class="fdbs-card-title"><span>Pathway Groups (${allGroups.length})</span></div>
-        <div style="display:flex;flex-direction:column;gap:5px;">
+        <div class="fdbs-list" style="max-height:190px;">
           ${allGroups.map((g) => {
-            const grpTracts = tractsMeta.filter((t) => t.group === g);
-            const visCnt = grpTracts.filter((t) => visibleTractIds.has(t.id)).length;
-            const sample = grpTracts[0];
-            return `
-              <div class="fdbs-row" style="gap:6px;">
-                <button class="fdbs-btn ${visCnt > 0 ? "active" : ""}" data-tract-grp-toggle="${g}" style="flex:1;justify-content:space-between;display:flex;align-items:center;font-size:12px;">
-                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><span class="fdbs-dot" style="display:inline-block;background:${sample?.color || "#FA4616"};margin-right:6px;"></span>${g}</span>
-                  <span style="opacity:0.85;font-size:11px;flex-shrink:0;margin-left:6px;">${visCnt}/${grpTracts.length}</span>
-                </button>
-                <button class="fdbs-btn ${selectedTractGroupFilter === g ? "active" : ""}" data-tract-grp-filter="${g}" title="Filter tract list" style="padding:5px 8px;font-size:11px;">Filter</button>
-              </div>
-            `;
+            const sample = tractsMeta.find((t) => t.group === g);
+            return `<label class="fdbs-item-check">
+              <input type="checkbox" data-grp="${g}" ${activeGroups.has(g) ? "checked" : ""}/>
+              <span class="fdbs-dot" style="background:${sample?.color || "#FA4616"}"></span>
+              <span>${g}</span>
+            </label>`;
           }).join("")}
         </div>
       `;
-      tabBody.appendChild(groupCard);
-
-      // Searchable Individual Tracts List Card (identical behavior to Cerebellar Structures card)
-      const listCard = document.createElement("div");
-      listCard.className = "fdbs-card";
-      listCard.innerHTML = `
-        <div class="fdbs-card-title"><span>Tracts ${selectedTractGroupFilter !== "all" ? `(${selectedTractGroupFilter})` : ""}</span><div style="display:flex;gap:4px;">${selectedTractGroupFilter !== "all" ? `<button class="fdbs-btn" id="fdbs-t-filter-all" style="padding:2px 8px;font-size:10.5px;">All</button>` : ""}<button class="fdbs-btn" id="fdbs-t-clear-all" style="padding:2px 8px;font-size:10.5px;">Clear</button></div></div>
-        <input type="text" class="fdbs-search" id="fdbs-t-search" placeholder="Search dDRTT, SCP, MCP, CST, Dentate..."/>
-        <div class="fdbs-list" id="fdbs-tract-list" style="max-height:240px;"></div>
-      `;
-      tabBody.appendChild(listCard);
-
-      const tractListEl = listCard.querySelector("#fdbs-tract-list");
-      const sortedTracts = [...tractsMeta].sort((a, b) => (actPctById[b.id] || 0) - (actPctById[a.id] || 0) || a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
-
-      const syncActiveGroupsFromIds = () => {
-        activeGroups.clear();
-        for (const t of tractsMeta) {
-          if (visibleTractIds.has(t.id)) activeGroups.add(t.group);
-        }
-      };
-
-      const applyTractVis = () => {
-        syncActiveGroupsFromIds();
-        computeLocalizationAndConnectomics(false);
-        if (qcInspector) qcInspector.refreshIfOpen();
-      };
-
-      const renderTractList = (q = "") => {
-        const ql = q.trim().toLowerCase();
-        const baseList = selectedTractGroupFilter === "all" ? sortedTracts : sortedTracts.filter((t) => t.group === selectedTractGroupFilter);
-        const filtered = ql
-          ? baseList.filter((t) => t.name.toLowerCase().includes(ql) || t.group.toLowerCase().includes(ql) || (t.hemi || "").toLowerCase().includes(ql))
-          : baseList;
-        tractListEl.innerHTML = filtered.map((t) => {
-          const pct = actPctById[t.id] || 0;
-          return `
-            <label class="fdbs-item-check">
-              <input type="checkbox" data-tid="${t.id}" ${visibleTractIds.has(t.id) ? "checked" : ""}/>
-              <span class="fdbs-dot" style="background:${t.color || "#FA4616"}"></span>
-              <span class="fdbs-export-tag" style="font-size:9.5px;padding:1px 4px;">${(t.hemi || "").toUpperCase()}</span>
-              <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.name}</span>
-              ${pct > 0 ? `<span class="fdbs-math" style="font-size:11px;color:#4ade80;flex-shrink:0;">${pct}%</span>` : ""}
-            </label>
-          `;
-        }).join("");
-        tractListEl.querySelectorAll("[data-tid]").forEach((cb) => {
-          cb.addEventListener("change", () => {
-            if (cb.checked) visibleTractIds.add(cb.dataset.tid);
-            else visibleTractIds.delete(cb.dataset.tid);
-            applyTractVis();
-            renderSidebar();
-          });
-        });
-      };
-      renderTractList();
+      tabBody.appendChild(modeCard);
 
       const hitsCard = document.createElement("div");
       hitsCard.className = "fdbs-card";
@@ -3207,9 +3237,12 @@ function render({ model, el }) {
       `;
       tabBody.appendChild(hitsCard);
       const hitsList = hitsCard.querySelector("#fdbs-tr-hits");
-      if (lastTractHits.length === 0) {
-        hitsList.innerHTML = `<div style="font-size:12px;color:var(--muted);">No connectome fibers intersect active VTA.</div>`;
-      } else {
+
+      const fillHits = () => {
+        if (lastTractHits.length === 0) {
+          hitsList.innerHTML = `<div style="font-size:12px;color:var(--muted);">No connectome fibers intersect active VTA.</div>`;
+          return;
+        }
         hitsList.innerHTML = lastTractHits.slice(0, 16).map((h) => `
           <div class="fdbs-bar-item">
             <div class="fdbs-bar-head">
@@ -3222,77 +3255,38 @@ function render({ model, el }) {
             <div class="fdbs-bar-track"><div class="fdbs-bar-fill" style="width:${h.activatedPct}%;background:${h.color}"></div></div>
           </div>
         `).join("");
-      }
+      };
+      fillHits();
 
-      optCard.querySelector("#tm-act").addEventListener("click", () => { tractsMode = "activated"; applyTractVis(); renderSidebar(); });
-      optCard.querySelector("#tm-all").addEventListener("click", () => { tractsMode = "all"; applyTractVis(); renderSidebar(); });
-      optCard.querySelector("#fdbs-act-tracts-only").addEventListener("change", (e) => { activatedTractsOnlyOnLoad = e.target.checked; });
-      optCard.querySelector("#fdbs-filter-act-tracts").addEventListener("click", () => {
-        visibleTractIds.clear();
-        for (const te of tractEntries) {
-          if ((te.activatedCount || 0) > 0) visibleTractIds.add(te.meta.id);
-        }
-        tractFilterStatus = `Filtered all groups: showing <b>${visibleTractIds.size}</b> VTA-activated tracts.`;
-        applyTractVis();
+      modeCard.querySelector("#tm-act").addEventListener("click", () => { tractsMode = "activated"; computeLocalizationAndConnectomics(false); if (qcInspector) qcInspector.refreshIfOpen(); renderSidebar(); });
+      modeCard.querySelector("#tm-all").addEventListener("click", () => { tractsMode = "all"; computeLocalizationAndConnectomics(false); if (qcInspector) qcInspector.refreshIfOpen(); renderSidebar(); });
+      modeCard.querySelector("#tm-grp-all").addEventListener("click", () => {
+        allGroups.forEach((g) => activeGroups.add(g));
+        computeLocalizationAndConnectomics(false);
+        if (qcInspector) qcInspector.refreshIfOpen();
         renderSidebar();
       });
-      optCard.querySelector("#fdbs-show-all-tracts").addEventListener("click", () => {
-        for (const t of tractsMeta) visibleTractIds.add(t.id);
-        tractFilterStatus = `Showing all <b>${tractsMeta.length}</b> tracts.`;
-        applyTractVis();
+      modeCard.querySelector("#tm-grp-clear").addEventListener("click", () => {
+        activeGroups.clear();
+        computeLocalizationAndConnectomics(false);
+        if (qcInspector) qcInspector.refreshIfOpen();
         renderSidebar();
       });
-      ["lh", "rh", "midline"].forEach((h) => {
-        optCard.querySelector(`#th-${h === "midline" ? "mid" : h}`).addEventListener("change", (e) => {
-          visibleHemi[h] = e.target.checked;
-          for (const en of structEntries) en.mesh.visible = visibleStructCodes.has(en.meta.code) && visibleHemi[en.meta.hemi];
-          applyTractVis();
+      modeCard.querySelectorAll("[data-grp]").forEach((cb) => {
+        cb.addEventListener("change", () => {
+          if (cb.checked) activeGroups.add(cb.dataset.grp);
+          else activeGroups.delete(cb.dataset.grp);
+          computeLocalizationAndConnectomics(false);
+          if (qcInspector) qcInspector.refreshIfOpen();
+          fillHits();
         });
-      });
-
-      groupCard.querySelectorAll("[data-tract-grp-toggle]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const grp = btn.dataset.tractGrpToggle;
-          const grpTracts = tractsMeta.filter((t) => t.group === grp);
-          const anyOn = grpTracts.some((t) => visibleTractIds.has(t.id));
-          if (anyOn) {
-            grpTracts.forEach((t) => visibleTractIds.delete(t.id));
-            tractFilterStatus = `Hidden all tracts in <b>${grp}</b>.`;
-          } else if (activatedTractsOnlyOnLoad) {
-            let hits = 0;
-            grpTracts.forEach((t) => {
-              if ((actCountById[t.id] || 0) > 0) { visibleTractIds.add(t.id); hits++; }
-            });
-            tractFilterStatus = `<b>${grp}</b>: showing <b>${hits}</b> / ${grpTracts.length} VTA-activated tracts.`;
-          } else {
-            grpTracts.forEach((t) => visibleTractIds.add(t.id));
-            tractFilterStatus = `<b>${grp}</b>: showing all ${grpTracts.length} tracts.`;
-          }
-          applyTractVis();
-          renderSidebar();
-        });
-      });
-      groupCard.querySelectorAll("[data-tract-grp-filter]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          selectedTractGroupFilter = selectedTractGroupFilter === btn.dataset.tractGrpFilter ? "all" : btn.dataset.tractGrpFilter;
-          renderSidebar();
-        });
-      });
-      const tfAllBtn = listCard.querySelector("#fdbs-t-filter-all");
-      if (tfAllBtn) tfAllBtn.addEventListener("click", () => { selectedTractGroupFilter = "all"; renderSidebar(); });
-      listCard.querySelector("#fdbs-t-search").addEventListener("input", (e) => renderTractList(e.target.value));
-      listCard.querySelector("#fdbs-t-clear-all").addEventListener("click", () => {
-        visibleTractIds.clear();
-        tractFilterStatus = "Cleared all visible tracts.";
-        applyTractVis();
-        renderSidebar();
       });
 
     } else if (activeTab === "atlas") {
       const optCard = document.createElement("div");
       optCard.className = "fdbs-card";
       optCard.innerHTML = `
-        <div class="fdbs-card-title"><span>Multi-Atlas Cerebellar Rendering</span></div>
+        <div class="fdbs-card-title"><span>Multi-Atlas Rendering</span><span class="fdbs-status-pill">${loadedAtlases.size} / ${atlasCatalog.length || 1} Loaded</span></div>
         <div class="fdbs-slider-row"><span>Brain Shell</span><input type="range" id="s-brain" min="0" max="1" step="0.02" value="${brainOpacity}"/><span class="fdbs-val" id="v-brain">${brainOpacity.toFixed(2)}</span></div>
         <div class="fdbs-slider-row"><span>Atlas α</span><input type="range" id="s-op" min="0.1" max="1.0" step="0.05" value="${atlasOpacity}"/><span class="fdbs-val" id="v-op">${Math.round(atlasOpacity * 100)}%</span></div>
         <div class="fdbs-slider-row"><span>7T Contrast</span><input type="range" id="s-con" min="0.5" max="2.5" step="0.1" value="${mriContrast.contrast}"/><span class="fdbs-val" id="v-con">${mriContrast.contrast.toFixed(1)}</span></div>
@@ -3301,7 +3295,7 @@ function render({ model, el }) {
           <label class="fdbs-item-check"><input type="checkbox" id="h-rh" ${visibleHemi.rh ? "checked" : ""}/> Right</label>
           <label class="fdbs-item-check"><input type="checkbox" id="h-mid" ${visibleHemi.midline ? "checked" : ""}/> Vermis / Mid</label>
         </div>
-        <label class="fdbs-item-check" title="When toggling a cerebellar atlas, automatically show only ROIs containing lead contacts">
+        <label class="fdbs-item-check" title="When loading an atlas, automatically show only ROIs containing lead contacts and hide all others">
           <input type="checkbox" id="fdbs-contact-rois-only" ${contactRoisOnlyOnLoad ? "checked" : ""}/>
           <span>Auto-show only ROIs containing lead contacts</span>
         </label>
@@ -3313,64 +3307,110 @@ function render({ model, el }) {
       `;
       tabBody.appendChild(optCard);
 
-      // Multi-Atlas Quick Toggle Card (5 Cerebellar & Ataxia Atlases)
-      const atlasCard = document.createElement("div");
-      atlasCard.className = "fdbs-card";
-      atlasCard.innerHTML = `
-        <div class="fdbs-card-title"><span>Cerebellar Atlases (5 Integrated)</span></div>
-        <div style="display:flex;flex-direction:column;gap:5px;">
-          ${ATLAS_CATALOG.map((ac) => {
-            const codes = [...new Set(meshesMeta.filter((s) => s.atlas === ac.id).map((s) => s.code))];
-            const visCnt = codes.filter((c) => visibleStructCodes.has(c)).length;
+      // Card 2: Cerebellar Atlas Library (On-Demand Lazy Loader, FOCUS Default)
+      if (atlasCatalog.length > 0) {
+        const libCard = document.createElement("div");
+        libCard.className = "fdbs-card";
+        const cats = ["All", "Cerebellum & Deep Nuclei", "Cerebellum & Ataxia", "Brainstem & Tracts", "Tremor & DRTT"];
+        const catShort = { "All": "All", "Cerebellum & Deep Nuclei": "FOCUS", "Cerebellum & Ataxia": "Cerebellum", "Brainstem & Tracts": "Brainstem/Tracts", "Tremor & DRTT": "Tremor/DRTT" };
+        libCard.innerHTML = `
+          <div class="fdbs-card-title"><span>Cerebellar Atlas Library (${atlasCatalog.length})</span><span style="font-size:10.5px;opacity:0.8;">Lazy-Load</span></div>
+          <div style="display:flex;flex-wrap:wrap;gap:4px;">
+            ${cats.map((c) => `<button class="fdbs-btn ${atlasCatFilter === c ? "active" : ""}" data-acat="${c}" style="padding:3px 7px;font-size:10.5px;">${catShort[c]}</button>`).join("")}
+          </div>
+          <input type="text" class="fdbs-search" id="fdbs-lib-search" placeholder="Search FOCUS, SUIT, Nettekoven, MDTB, Buckner, Meola, DRTT..." value="${atlasLibSearch}"/>
+          <div class="fdbs-list" id="fdbs-lib-list" style="max-height:210px;"></div>
+        `;
+        tabBody.appendChild(libCard);
+
+        const libListEl = libCard.querySelector("#fdbs-lib-list");
+        const renderLib = (q = atlasLibSearch) => {
+          const ql = q.trim().toLowerCase();
+          const items = atlasCatalog.filter((a) => {
+            if (atlasCatFilter !== "All" && a.category !== atlasCatFilter) return false;
+            if (ql && !a.name.toLowerCase().includes(ql) && !a.category.toLowerCase().includes(ql)) return false;
+            return true;
+          });
+          libListEl.innerHTML = items.map((a) => {
+            const isLoaded = loadedAtlases.has(a.slug);
+            const isBusy = loadingAtlases.has(a.slug);
+            const szLabel = a.sizeKB >= 1024 ? `${(a.sizeKB / 1024).toFixed(1)} MB` : `${Math.round(a.sizeKB)} KB`;
             return `
-              <div class="fdbs-row" style="gap:6px;">
-                <button class="fdbs-btn ${visCnt > 0 ? "active" : ""}" data-atlas-toggle="${ac.id}" style="flex:1;justify-content:space-between;display:flex;align-items:center;font-size:12px;">
-                  <span><span class="fdbs-dot" style="display:inline-block;background:${ac.color};margin-right:6px;"></span>${ac.label}</span>
-                  <span style="opacity:0.85;font-size:11px;">${visCnt}/${codes.length}</span>
-                </button>
-                <button class="fdbs-btn ${selectedAtlasFilter === ac.id ? "active" : ""}" data-atlas-filter="${ac.id}" title="Filter structure list" style="padding:5px 8px;font-size:11px;">Filter</button>
+              <div class="fdbs-row" style="gap:6px;padding:3px 2px;border-bottom:1px solid var(--border);">
+                <div style="min-width:0;flex:1;">
+                  <div style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${a.name}">${a.name}</div>
+                  <div style="font-size:10.5px;color:var(--muted);">${a.nStructures} structs${a.nTracts ? ` · ${a.nTracts} tracts` : ""} · ${szLabel}</div>
+                </div>
+                ${a.slug === "focus_nuclei"
+                  ? `<span class="fdbs-pill-badge ok" style="font-size:10px;">Default ✓</span>`
+                  : isBusy
+                    ? `<button class="fdbs-btn" disabled style="padding:3px 8px;font-size:11px;">Loading…</button>`
+                    : isLoaded
+                      ? `<button class="fdbs-btn active" data-unload-atlas="${a.slug}" style="padding:3px 8px;font-size:11px;" title="Unload atlas">Loaded ×</button>`
+                      : `<button class="fdbs-btn" data-load-atlas="${a.slug}" style="padding:3px 8px;font-size:11px;">+ Load</button>`}
               </div>
             `;
-          }).join("")}
-        </div>
-      `;
-      tabBody.appendChild(atlasCard);
+          }).join("");
+
+          libListEl.querySelectorAll("[data-load-atlas]").forEach((btn) => {
+            btn.addEventListener("click", () => loadAtlasPack(btn.dataset.loadAtlas));
+          });
+          libListEl.querySelectorAll("[data-unload-atlas]").forEach((btn) => {
+            btn.addEventListener("click", () => unloadAtlasPack(btn.dataset.unloadAtlas));
+          });
+        };
+        renderLib();
+
+        libCard.querySelector("#fdbs-lib-search").addEventListener("input", (e) => {
+          atlasLibSearch = e.target.value;
+          renderLib(atlasLibSearch);
+        });
+        libCard.querySelectorAll("[data-acat]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            atlasCatFilter = btn.dataset.acat;
+            renderSidebar();
+          });
+        });
+      }
 
       const listCard = document.createElement("div");
       listCard.className = "fdbs-card";
       listCard.innerHTML = `
-        <div class="fdbs-card-title"><span>Cerebellar &amp; Ataxia Structures ${selectedAtlasFilter !== "all" ? `(${selectedAtlasFilter})` : ""}</span><div style="display:flex;gap:4px;">${selectedAtlasFilter !== "all" ? `<button class="fdbs-btn" id="fdbs-filter-all" style="padding:2px 8px;font-size:10.5px;">All</button>` : ""}<button class="fdbs-btn" id="fdbs-clear-all" style="padding:2px 8px;font-size:10.5px;">Clear</button></div></div>
-        <input type="text" class="fdbs-search" id="fdbs-search" placeholder="Search DN, FN, InPn, SUIT, CrusI, N24, MDTB, Buckner..."/>
-        <div class="fdbs-list" id="fdbs-struct-list" style="max-height:300px;"></div>
+        <div class="fdbs-card-title"><span>Loaded Structures (${meshesMeta.length})</span><button class="fdbs-btn" id="fdbs-clear-all" style="padding:2px 8px;font-size:10.5px;">Clear All</button></div>
+        <input type="text" class="fdbs-search" id="fdbs-search" placeholder="Search DN, FN, InPn, SCP, SUIT, Nettekoven, MDTB, Buckner..."/>
+        <div class="fdbs-list" id="fdbs-struct-list" style="max-height:240px;"></div>
       `;
       tabBody.appendChild(listCard);
 
-      const atlasShortMap = Object.fromEntries(ATLAS_CATALOG.map((a) => [a.id, a.short]));
       const uniqueMap = new Map();
-      for (const s of meshesMeta) { if (!uniqueMap.has(s.code)) uniqueMap.set(s.code, s); }
+      for (const s of meshesMeta) {
+        const k = structKey(s);
+        if (!uniqueMap.has(k)) uniqueMap.set(k, s);
+      }
       const uniqueStructs = [...uniqueMap.values()].sort((a, b) => (a.atlas || "").localeCompare(b.atlas || "") || a.zone.localeCompare(b.zone) || a.code.localeCompare(b.code));
       const structListEl = listCard.querySelector("#fdbs-struct-list");
 
       const applyVis = () => {
-        for (const e of structEntries) e.mesh.visible = visibleStructCodes.has(e.meta.code) && visibleHemi[e.meta.hemi];
+        for (const e of structEntries) e.mesh.visible = visibleStructCodes.has(structKey(e.meta)) && (visibleHemi[e.meta.hemi] !== false);
         if (qcInspector) qcInspector.refreshIfOpen();
       };
 
       const renderList = (q = "") => {
         const ql = q.trim().toLowerCase();
-        const baseList = selectedAtlasFilter === "all" ? uniqueStructs : uniqueStructs.filter((s) => s.atlas === selectedAtlasFilter);
         const filtered = ql
-          ? baseList.filter((s) => s.code.toLowerCase().includes(ql) || s.name.toLowerCase().includes(ql) || s.zone.toLowerCase().includes(ql) || (s.atlas || "").toLowerCase().includes(ql))
-          : baseList;
-        structListEl.innerHTML = filtered.map((s) => `
+          ? uniqueStructs.filter((s) => s.code.toLowerCase().includes(ql) || s.name.toLowerCase().includes(ql) || s.zone.toLowerCase().includes(ql) || (s.atlasName || "").toLowerCase().includes(ql))
+          : uniqueStructs;
+        structListEl.innerHTML = filtered.map((s) => {
+          const k = structKey(s);
+          return `
           <label class="fdbs-item-check">
-            <input type="checkbox" data-code="${s.code}" ${visibleStructCodes.has(s.code) ? "checked" : ""}/>
+            <input type="checkbox" data-code="${k}" ${visibleStructCodes.has(k) ? "checked" : ""}/>
             <span class="fdbs-dot" style="background:${s.color}"></span>
-            <span class="fdbs-export-tag" style="font-size:9.5px;padding:1px 4px;">${atlasShortMap[s.atlas] || "ATL"}</span>
-            <span style="font-weight:700;min-width:48px;">${s.code}</span>
+            <span style="font-weight:700;min-width:44px;">${s.code}</span>
             <span style="color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${s.name}</span>
           </label>
-        `).join("");
+        `;
+        }).join("");
         structListEl.querySelectorAll("[data-code]").forEach((cb) => {
           cb.addEventListener("change", () => {
             if (cb.checked) visibleStructCodes.add(cb.dataset.code);
@@ -3380,52 +3420,6 @@ function render({ model, el }) {
         });
       };
       renderList();
-
-      atlasCard.querySelectorAll("[data-atlas-toggle]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const aid = btn.dataset.atlasToggle;
-          const codes = [...new Set(meshesMeta.filter((s) => s.atlas === aid).map((s) => s.code))];
-          const anyOn = codes.some((c) => visibleStructCodes.has(c));
-          if (anyOn) {
-            codes.forEach((c) => visibleStructCodes.delete(c));
-            atlasFilterStatus = `Hidden all ROIs in <b>${aid}</b>.`;
-          } else if (contactRoisOnlyOnLoad) {
-            const hits = filterVisibleToLeadContacts(aid);
-            atlasFilterStatus = `<b>${aid}</b>: showing <b>${hits}</b> / ${codes.length} ROIs containing lead contacts.`;
-          } else {
-            codes.forEach((c) => visibleStructCodes.add(c));
-            atlasFilterStatus = `<b>${aid}</b>: showing all ${codes.length} ROIs.`;
-          }
-          applyVis();
-          renderSidebar();
-        });
-      });
-      optCard.querySelector("#fdbs-contact-rois-only").addEventListener("change", (e) => {
-        contactRoisOnlyOnLoad = e.target.checked;
-      });
-      optCard.querySelector("#fdbs-filter-contact-rois").addEventListener("click", () => {
-        const hits = filterVisibleToLeadContacts(null);
-        atlasFilterStatus = `Filtered all 5 cerebellar atlases: showing <b>${hits}</b> ROIs containing lead contacts.`;
-        if (qcInspector) qcInspector.refreshIfOpen();
-        renderSidebar();
-      });
-      optCard.querySelector("#fdbs-show-all-rois").addEventListener("click", () => {
-        for (const en of structEntries) {
-          visibleStructCodes.add(en.meta.code);
-          en.mesh.visible = visibleHemi[en.meta.hemi];
-        }
-        atlasFilterStatus = `Showing all <b>${structEntries.length}</b> cerebellar &amp; ataxia ROIs.`;
-        if (qcInspector) qcInspector.refreshIfOpen();
-        renderSidebar();
-      });
-      atlasCard.querySelectorAll("[data-atlas-filter]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          selectedAtlasFilter = selectedAtlasFilter === btn.dataset.atlasFilter ? "all" : btn.dataset.atlasFilter;
-          renderSidebar();
-        });
-      });
-      const fAllBtn = listCard.querySelector("#fdbs-filter-all");
-      if (fAllBtn) fAllBtn.addEventListener("click", () => { selectedAtlasFilter = "all"; renderSidebar(); });
 
       listCard.querySelector("#fdbs-search").addEventListener("input", (e) => renderList(e.target.value));
       listCard.querySelector("#fdbs-clear-all").addEventListener("click", () => {
@@ -3450,6 +3444,24 @@ function render({ model, el }) {
         mriContrast.contrast = parseFloat(e.target.value);
         optCard.querySelector("#v-con").textContent = mriContrast.contrast.toFixed(1);
         updateMRISlices();
+      });
+      optCard.querySelector("#fdbs-contact-rois-only").addEventListener("change", (e) => {
+        contactRoisOnlyOnLoad = e.target.checked;
+      });
+      optCard.querySelector("#fdbs-filter-contact-rois").addEventListener("click", () => {
+        const hits = filterVisibleToLeadContacts(null);
+        atlasFilterStatus = `Filtered all loaded atlases: showing <b>${hits}</b> ROIs containing lead contacts.`;
+        if (qcInspector) qcInspector.refreshIfOpen();
+        renderSidebar();
+      });
+      optCard.querySelector("#fdbs-show-all-rois").addEventListener("click", () => {
+        for (const en of structEntries) {
+          visibleStructCodes.add(structKey(en.meta));
+          en.mesh.visible = visibleHemi[en.meta.hemi] !== false;
+        }
+        atlasFilterStatus = `Showing all <b>${structEntries.length}</b> loaded ROIs.`;
+        if (qcInspector) qcInspector.refreshIfOpen();
+        renderSidebar();
       });
       ["lh", "rh", "midline"].forEach((h) => {
         optCard.querySelector(`#h-${h === "midline" ? "mid" : h}`).addEventListener("change", (e) => {
@@ -4845,11 +4857,8 @@ function render({ model, el }) {
     leads.forEach(normalizeActiveContacts);
     activeLeadIdx = 0;
     activeGroups = new Set();
-    visibleTractIds = new Set();
-    selectedTractGroupFilter = "all";
-    tractFilterStatus = "";
     visibleStructCodes = new Set(p.structures);
-    for (const e of structEntries) e.mesh.visible = visibleStructCodes.has(e.meta.code) && visibleHemi[e.meta.hemi];
+    for (const e of structEntries) e.mesh.visible = visibleStructCodes.has(structKey(e.meta)) && (visibleHemi[e.meta.hemi] !== false);
     const c = getActiveLeadCentroid(leads[0]);
     slicePos = { x: c[0], y: c[1], z: c[2] };
     camera.position.set(...p.cam);
@@ -5012,7 +5021,8 @@ function render({ model, el }) {
         activeGroups: [...activeGroups],
         visibleStructCodes: [...visibleStructCodes],
         visibleHemi: { ...visibleHemi },
-        selectedAtlasFilter, contactRoisOnlyOnLoad,
+        loadedAtlases: [...loadedAtlases],
+        contactRoisOnlyOnLoad,
         
       },
       annotations: annotations.map((a) => ({
@@ -5099,8 +5109,14 @@ function render({ model, el }) {
         activeLeadIdx = Math.min(s.activeLeadIdx || 0, leads.length - 1);
       }
 
-      if (typeof s.view?.selectedAtlasFilter === "string") selectedAtlasFilter = s.view.selectedAtlasFilter;
       if (typeof s.view?.contactRoisOnlyOnLoad === "boolean") contactRoisOnlyOnLoad = s.view.contactRoisOnlyOnLoad;
+      if (Array.isArray(s.view?.loadedAtlases)) {
+        for (const slug of s.view.loadedAtlases) {
+          if (slug && !loadedAtlases.has(slug)) {
+            await loadAtlasPack(slug);
+          }
+        }
+      }
       if (s.view) {
         if (typeof s.view.showSlices2D === "boolean") {
           showSlices2D = s.view.showSlices2D;
@@ -5129,17 +5145,13 @@ function render({ model, el }) {
         if (s.view.mriContrast) mriContrast = { ...s.view.mriContrast };
         if (typeof s.view.atlasOpacity === "number") atlasOpacity = s.view.atlasOpacity;
         if (s.view.tractsMode) tractsMode = s.view.tractsMode;
-        if (Array.isArray(s.view.visibleTractIds)) {
-          visibleTractIds = new Set(s.view.visibleTractIds);
-          activeGroups = new Set(tractsMeta.filter((t) => visibleTractIds.has(t.id)).map((t) => t.group));
-        } else if (Array.isArray(s.view.activeGroups)) {
+        if (Array.isArray(s.view.activeGroups)) {
           activeGroups = new Set(s.view.activeGroups);
-          visibleTractIds = new Set(tractsMeta.filter((t) => activeGroups.has(t.group)).map((t) => t.id));
         }
         if (s.view.visibleHemi) visibleHemi = { ...s.view.visibleHemi };
         if (Array.isArray(s.view.visibleStructCodes)) {
           visibleStructCodes = new Set(s.view.visibleStructCodes);
-          for (const e of structEntries) e.mesh.visible = visibleStructCodes.has(e.meta.code) && visibleHemi[e.meta.hemi];
+          for (const e of structEntries) e.mesh.visible = visibleStructCodes.has(structKey(e.meta)) && (visibleHemi[e.meta.hemi] !== false);
         }
       }
 
@@ -5315,12 +5327,13 @@ function render({ model, el }) {
     leads = JSON.parse(JSON.stringify(p.leads));
     leads.forEach(normalizeActiveContacts);
     activeLeadIdx = 0;
+    for (const slug of [...loadedAtlases]) {
+      if (slug !== "focus_nuclei") unloadAtlasPack(slug);
+    }
     activeGroups = new Set();
-    visibleTractIds = new Set();
-    selectedTractGroupFilter = "all";
-    tractFilterStatus = "";
+    atlasFilterStatus = "";
     visibleStructCodes = new Set(p.structures);
-    for (const e of structEntries) e.mesh.visible = visibleStructCodes.has(e.meta.code) && visibleHemi[e.meta.hemi];
+    for (const e of structEntries) e.mesh.visible = visibleStructCodes.has(structKey(e.meta)) && (visibleHemi[e.meta.hemi] !== false);
     const c = getActiveLeadCentroid(leads[0]);
     slicePos = { x: c[0], y: c[1], z: c[2] };
     camera.position.set(...p.cam);

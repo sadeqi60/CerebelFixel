@@ -1,0 +1,112 @@
+{
+  "atlases": [
+    {
+      "slug": "focus_nuclei",
+      "name": "FOCUS 100 μm Cerebellar Atlas (Friedrich 2027) [Default]",
+      "category": "Cerebellum & Deep Nuclei",
+      "nStructures": 27,
+      "nTracts": 34,
+      "sizeKB": 8972.4,
+      "defaultLoaded": true
+    },
+    {
+      "slug": "suit_lobules",
+      "name": "SUIT Cerebellar Lobules (Diedrichsen 2009)",
+      "category": "Cerebellum & Ataxia",
+      "nStructures": 28,
+      "nTracts": 0,
+      "sizeKB": 1079,
+      "defaultLoaded": false
+    },
+    {
+      "slug": "nettekoven_2024",
+      "name": "Nettekoven 2024 Functional Cerebellum (32)",
+      "category": "Cerebellum & Ataxia",
+      "nStructures": 32,
+      "nTracts": 0,
+      "sizeKB": 1605.8,
+      "defaultLoaded": false
+    },
+    {
+      "slug": "mdtb_10",
+      "name": "MDTB 10-Region Task Cerebellum (King 2019)",
+      "category": "Cerebellum & Ataxia",
+      "nStructures": 10,
+      "nTracts": 0,
+      "sizeKB": 1554,
+      "defaultLoaded": false
+    },
+    {
+      "slug": "buckner_7",
+      "name": "Buckner 7-Network Cerebellum (2011)",
+      "category": "Cerebellum & Ataxia",
+      "nStructures": 7,
+      "nTracts": 0,
+      "sizeKB": 1246.1,
+      "defaultLoaded": false
+    },
+    {
+      "slug": "cerebellar_functional_networks_buckner_2011",
+      "name": "Cerebellar Functional Networks (Buckner 2011)",
+      "category": "Cerebellum & Ataxia",
+      "nStructures": 24,
+      "nTracts": 0,
+      "sizeKB": 2533.4,
+      "defaultLoaded": false
+    },
+    {
+      "slug": "brainstem_connectome_meola_2016",
+      "name": "Brainstem Connectome (Meola 2016)",
+      "category": "Brainstem & Tracts",
+      "nStructures": 0,
+      "nTracts": 14,
+      "sizeKB": 74.3,
+      "defaultLoaded": false
+    },
+    {
+      "slug": "brainstem_connectome_atlas_tang_2017_imported_fr",
+      "name": "Brainstem Connectome Atlas (Tang 2017) - imported from 6th-gen-nlin MNI152",
+      "category": "Brainstem & Tracts",
+      "nStructures": 23,
+      "nTracts": 0,
+      "sizeKB": 810.4,
+      "defaultLoaded": false
+    },
+    {
+      "slug": "dbs_tractography_atlas_middlebrooks_2020",
+      "name": "DBS Tractography Atlas (Middlebrooks 2020)",
+      "category": "Brainstem & Tracts",
+      "nStructures": 26,
+      "nTracts": 24,
+      "sizeKB": 1576.9,
+      "defaultLoaded": false
+    },
+    {
+      "slug": "essential_tremor_hypointensity_neudorfer_2022",
+      "name": "Essential Tremor Hypointensity (Neudorfer 2022)",
+      "category": "Tremor & DRTT",
+      "nStructures": 16,
+      "nTracts": 2,
+      "sizeKB": 1092.5,
+      "defaultLoaded": false
+    },
+    {
+      "slug": "essential_tremor_probabilistic_mapping_nowacki_2",
+      "name": "Essential Tremor Probabilistic Mapping (Nowacki 2022)",
+      "category": "Tremor & DRTT",
+      "nStructures": 14,
+      "nTracts": 2,
+      "sizeKB": 1033.9,
+      "defaultLoaded": false
+    },
+    {
+      "slug": "essential_tremor_lesion_network_atlas_joutsa_201",
+      "name": "Essential Tremor Lesion Network Atlas (Joutsa 2018)",
+      "category": "Tremor & DRTT",
+      "nStructures": 3,
+      "nTracts": 0,
+      "sizeKB": 244.9,
+      "defaultLoaded": false
+    }
+  ]
+}
